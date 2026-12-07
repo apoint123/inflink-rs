@@ -6,6 +6,11 @@
 	border-radius: 8px;
 }
 
+.alert svg {
+	width: auto;
+	height: auto;
+}
+
 .error {
 	background-color: rgba(211, 47, 47, 0.1);
 	color: #d32f2f;
