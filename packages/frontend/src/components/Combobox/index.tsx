@@ -19,7 +19,7 @@ export interface ComboboxProps {
 	options: ComboboxOption[];
 	value: string;
 	onChange: (value: string) => void;
-	onBlur?: () => void;
+	onBlur?: (value: string) => void;
 	className?: string;
 	style?: CSSProperties;
 	editable?: boolean;
@@ -47,6 +47,7 @@ export function Combobox({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const dropdownRef = useRef<HTMLDivElement>(null);
+	const isFocusedRef = useRef(false);
 
 	const selectedOption = options.find((opt) => opt.value === value);
 	const [inputValue, setInputValue] = useState(
@@ -84,7 +85,8 @@ export function Combobox({
 				return;
 			}
 
-			if (isOpen) {
+			if (isOpen || isFocusedRef.current) {
+				isFocusedRef.current = false;
 				setIsOpen(false);
 				const opt = options.find((o) => o.value === value);
 				if (opt) {
@@ -92,7 +94,7 @@ export function Combobox({
 				} else if (!allowCustomValue) {
 					setInputValue("");
 				}
-				if (onBlur) onBlur();
+				onBlur?.(allowCustomValue ? inputValue : value);
 			}
 		};
 
@@ -100,7 +102,7 @@ export function Combobox({
 		return () => {
 			document.removeEventListener("mousedown", handleClickOutside);
 		};
-	}, [isOpen, value, options, allowCustomValue, onBlur]);
+	}, [isOpen, value, inputValue, options, allowCustomValue, onBlur]);
 
 	const filteredOptions = options.filter((opt) =>
 		opt.label.toLowerCase().includes(inputValue.toLowerCase()),
@@ -175,7 +177,7 @@ export function Combobox({
 		setInputValue(opt.label);
 		onChange(opt.value);
 		setIsOpen(false);
-		if (onBlur) onBlur();
+		onBlur?.(opt.value);
 	};
 
 	const handleInputMouseDown = (e: React.MouseEvent<HTMLInputElement>) => {
@@ -200,6 +202,7 @@ export function Combobox({
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "Enter") {
+			isFocusedRef.current = false;
 			const exactMatch = options.find(
 				(opt) => opt.label.toLowerCase() === inputValue.toLowerCase(),
 			);
@@ -207,14 +210,19 @@ export function Combobox({
 				handleOptionClick(exactMatch);
 			} else if (allowCustomValue) {
 				onChange(inputValue);
-			}
-			setIsOpen(false);
-			if (onBlur) {
-				onBlur();
+				setIsOpen(false);
+				onBlur?.(inputValue);
+			} else {
+				setIsOpen(false);
+				onBlur?.(value);
 			}
 			if (e.target instanceof HTMLElement) {
 				e.target.blur();
 			}
+		} else if (e.key === "Tab") {
+			isFocusedRef.current = false;
+			setIsOpen(false);
+			onBlur?.(allowCustomValue ? inputValue : value);
 		} else if (e.key === "Escape") {
 			setIsOpen(false);
 			const opt = options.find((o) => o.value === value);
@@ -275,7 +283,13 @@ export function Combobox({
 				}}
 				value={inputValue}
 				onChange={handleInputChange}
-				onFocus={() => setIsOpen(true)}
+				onFocus={() => {
+					isFocusedRef.current = true;
+					setIsOpen(true);
+				}}
+				onBlur={() => {
+					isFocusedRef.current = false;
+				}}
 				onMouseDown={handleInputMouseDown}
 				onKeyDown={handleKeyDown}
 				readOnly={!editable}

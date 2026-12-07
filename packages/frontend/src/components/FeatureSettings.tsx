@@ -105,10 +105,12 @@ export function FeatureSettings({
 		}
 	};
 
-	const handleResCommit = () => {
-		const val = localResolution.trim();
+	const handleResCommit = (rawValue: string) => {
+		const val = rawValue.trim();
 		if (val && (val.toLowerCase() === "max" || /^\d+$/.test(val))) {
-			setResolution(val.toLowerCase());
+			const normalized = val.toLowerCase();
+			setResolution(normalized);
+			setLocalResolution(normalized);
 		} else {
 			setLocalResolution(resolution);
 		}
