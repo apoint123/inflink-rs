@@ -123,8 +123,8 @@
 		background-color 0.15s ease;
 }
 
-.row:hover .copyButton:not(:disabled) {
-	opacity: 1;
+.copyButton:disabled {
+	cursor: default;
 }
 
 .copyButton:hover:not(:disabled) {
@@ -135,8 +135,8 @@
 	background-color: var(--control-bg-active);
 }
 
-.copyButton:disabled {
-	cursor: default;
+.row:hover .copyButton:not(:disabled) {
+	opacity: 1;
 }
 
 .valueMono {

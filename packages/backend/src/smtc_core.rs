@@ -267,7 +267,7 @@ pub fn initialize() -> Result<SmtcContext> {
               -> windows::core::Result<()> {
             if let Some(args) = args.as_ref() {
                 let position = args.RequestedPlaybackPosition()?;
-                let position_ms = (position.Duration as f64) / HNS_PER_MILLISECOND;
+                let position_ms = (position.duration as f64) / HNS_PER_MILLISECOND;
                 debug!(position_ms, "SMTC 请求跳转播放位置");
                 dispatch_event(&SmtcEvent::Seek { position_ms });
             }
@@ -308,16 +308,16 @@ pub fn update_play_state(ctx: &SmtcContext, status: PlaybackStatus) -> Result<()
 #[instrument]
 pub fn update_timeline(ctx: &SmtcContext, current_ms: f64, total_ms: f64) -> Result<()> {
     let props = SystemMediaTransportControlsTimelineProperties::new()?;
-    props.SetStartTime(TimeSpan { Duration: 0 })?;
-    props.SetMinSeekTime(TimeSpan { Duration: 0 })?;
+    props.SetStartTime(TimeSpan { duration: 0 })?;
+    props.SetMinSeekTime(TimeSpan { duration: 0 })?;
     props.SetPosition(TimeSpan {
-        Duration: (current_ms * HNS_PER_MILLISECOND) as i64,
+        duration: (current_ms * HNS_PER_MILLISECOND) as i64,
     })?;
     props.SetMaxSeekTime(TimeSpan {
-        Duration: (total_ms * HNS_PER_MILLISECOND) as i64,
+        duration: (total_ms * HNS_PER_MILLISECOND) as i64,
     })?;
     props.SetEndTime(TimeSpan {
-        Duration: (total_ms * HNS_PER_MILLISECOND) as i64,
+        duration: (total_ms * HNS_PER_MILLISECOND) as i64,
     })?;
 
     ctx.smtc().UpdateTimelineProperties(&props)?;
