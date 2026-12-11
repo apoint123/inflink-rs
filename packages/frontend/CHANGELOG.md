@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.4.1
+
+### Patch Changes
+
+- 237454f: fix(ui): 修复 Alert 组件在网易云 V2 环境下 SVG 图标尺寸异常放大的问题
+  
+  - 为 `.alert svg` 补充 `width: auto; height: auto;` 重置规则，防止宿主全局 `svg` 样式覆盖警告图标与关闭按钮图标尺寸。
+- 2d7cd5e: fix(ui): 修复 Combobox 选择预设项或失焦时封面分辨率设置未保存的问题
+  
+  - 在 `Combobox` 选中选项、按 `Enter`、`Tab` 或外部点击失焦时，将最新值直接传入 `onBlur` 回调，避免同步读取父组件过期状态闭包导致未写入 `localStorage`。
+  - 跟踪输入框焦点状态以覆盖按 `Tab` 切走焦点或 `Escape` 收起后失焦的提交场景，并避免 `Enter` 匹配预设项时重复触发 `onBlur`。
+- 870ec2f: fix: 补充 `subApp.chunk` 的 hijack 规则以禁用子入口触发的内置 SMTC
+  
+  - 在 `manifest.json` 的 `hijacks[">=3.1.21"]` 中新增 `orpheus://orpheus/pub/hybrid/subApp.chunk` 匹配项，覆盖网易云 `subApp` 入口内的 `setSMTCEnable` 方法，避免子页面触发内置 SMTC 会话与插件产生双会话冲突。
+- c9cf58d: fix: 为网易云版本检测增加多级兜底以避免返回 0.0.0
+  
+  - 在 `betterncm.ncm.getNCMVersion()` 不可用或返回占位值 `0.0.0` 时，依次通过 `legacyNativeCmder.call("update.getVersion", "core")`、`navigator.userAgent` 与 `localStorage` 中的 `CURRENT_VERSION` 兜底识别版本，并统一规范为三段版本号。
+  - 全部探测失败时根据 `localStorage` 主题键推断兜底适配器版本，避免固定回退到 `v3` 导致 V2 客户端初始化异常。
+- d639cea: fix: 修复页面隐藏时时间轴更新频率下降的问题
+  
+  - 将 `throttle` 的窗口判定改为比较调用时刻与上次执行时刻，不再使用 `setTimeout` 复位。
+  - 页面隐藏时后台计时器节流不再拖长节流窗口，时间轴更新保持约 1 秒一次，避免与每秒到达的进度事件相位错开而降到约 2 秒一次。
+
 ## 3.4.0
 
 ### Minor Changes
