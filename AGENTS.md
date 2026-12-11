@@ -98,7 +98,7 @@ InfLink-rs 是一个为**网易云音乐**桌面客户端（基于 BetterNCM 插
   - `constants.ts`：集中管理前端/根目录路径、插件目录、HMR 端口与 Origin、hijack 规则；
   - `rust.ts`：维护架构表（`RUST_TARGETS`）并提供 Rust 双架构编译（`buildRust`）与 DLL 复制（`copyDlls`）通用函数。
 - **生产构建**：`pnpm build` 编译 Rust（`SKIP_RUST=1` 跳过）并构建前端，产物**总是同步到插件目录**（会覆盖 dev 引导产物，下次 `pnpm dev` 再生成）。
-- **远程调试**：排查客户端启动、复现页面交互、读取运行时日志或验证插件 API 时，先读 [AI 远程调试指南](docs/remote-debugging.md)，按实机结果区分已验证项与仍需人工验证项。
+- **远程调试**：网易云客户端可用 `--remote-debugging-port=<端口>` 参数启动，再通过 CDP（Chromium DevTools Protocol）连接调试；传参启动前先检查该端口是否已被占用；发送 CDP 命令优先使用 Node.js 自带的 `WebSocket`，不可用时再自行寻找其他方式。
 
 ## 五、代码风格与规范
 
