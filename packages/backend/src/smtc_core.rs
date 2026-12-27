@@ -152,6 +152,20 @@ pub fn register_event_callback(v8_function: CefV8Value) {
 }
 
 #[instrument]
+pub fn unregister_event_callback() {
+    match GLOBAL_CALLBACK.lock() {
+        Ok(mut guard) => {
+            *guard = None;
+        }
+        Err(e) => {
+            warn!("清理 SMTC 回调时锁中毒");
+            let mut guard = e.into_inner();
+            *guard = None;
+        }
+    }
+}
+
+#[instrument]
 fn dispatch_event(event: &SmtcEvent) {
     debug!(?event, "分发 SMTC 事件");
 
