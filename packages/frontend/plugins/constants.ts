@@ -29,6 +29,12 @@ export const PLUGIN_DIR =
  */
 export const HMR_PORT = Number(process.env.INFLINK_DEV_PORT || 5135);
 
+/**
+ * HMR 开发服务器允许的 CORS Origin。
+ * 默认仅放行网易云页面 (`orpheus://orpheus`)，支持通过环境变量 `INFLINK_DEV_ORIGIN` 覆盖。
+ */
+export const HMR_ORIGIN = process.env.INFLINK_DEV_ORIGIN || "orpheus://orpheus";
+
 /** 开发环境下移除 app.html Content-Security-Policy 限制的 BetterNCM hijack 规则 */
 export const CSP_STRIP_HIJACK = {
 	type: "regex",

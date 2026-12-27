@@ -6,6 +6,7 @@ import cssInjectedByJsPlugin from "vite-plugin-css-injected-by-js";
 import pkg from "./package.json" with { type: "json" };
 import {
 	betterNcmBuilder,
+	HMR_ORIGIN,
 	HMR_PORT,
 	inflinkHmrBootstrap,
 	SRC_DIR,
@@ -50,7 +51,7 @@ export default defineConfig(({ command, mode }) => {
 				port: HMR_PORT,
 				strictPort: true,
 				cors: {
-					origin: true,
+					origin: HMR_ORIGIN,
 				},
 			},
 		};
