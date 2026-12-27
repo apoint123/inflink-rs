@@ -1,6 +1,8 @@
 import type { CoverInfo, SongInfo } from "../types/api";
 import logger from "./logger";
 
+const COVER_TIMEOUT_MS = 8000;
+
 export class CoverManager {
 	private fetchController: AbortController | null = null;
 
@@ -20,8 +22,15 @@ export class CoverManager {
 			return { songInfo, cover: null };
 		}
 
-		this.fetchController = new AbortController();
-		const { signal } = this.fetchController;
+		const controller = new AbortController();
+		this.fetchController = controller;
+		const { signal } = controller;
+
+		let timedOut = false;
+		const timeout = window.setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, COVER_TIMEOUT_MS);
 
 		try {
 			const response = await fetch(thumbnailUrl, { signal });
@@ -32,13 +41,17 @@ export class CoverManager {
 			const blob = await response.blob();
 			return { songInfo, cover: { blob, url: currentCover.url } };
 		} catch (e) {
-			if ((e as Error).name === "AbortError") {
+			if ((e as Error).name === "AbortError" && !timedOut) {
 				throw e;
 			}
 
-			logger.warn(`获取封面失败: ${(e as Error).message}`, "CoverManager");
+			logger.warn(
+				`获取封面失败: ${timedOut ? "超时" : (e as Error).message}`,
+				"CoverManager",
+			);
 			return { songInfo, cover: currentCover };
 		} finally {
+			clearTimeout(timeout);
 			if (this.fetchController?.signal === signal) {
 				this.fetchController = null;
 			}
