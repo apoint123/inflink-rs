@@ -56,6 +56,11 @@ export function useBackendConnection(adapterState: AdapterState) {
 			const delivered = await nativeBackend.update(e.detail);
 			if (!delivered) return;
 			deliveredSongRef.current = e.detail;
+			// 封面解析或延迟补齐时长期间进度可能已恢复/推进，而后端 UpdateMetadata 会重置进度
+			const timeline = adapter.getTimelineInfo();
+			if (timeline && timeline.currentTime > 0) {
+				nativeBackend.updateTimeline(timeline);
+			}
 			activateSmtcIfNeeded();
 		};
 		const onPlayStateChange = (e: PlaybackEventMap["playStateChange"]) =>
