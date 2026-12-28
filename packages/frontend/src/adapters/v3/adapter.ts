@@ -71,48 +71,97 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 interface FiberNode {
 	memoizedProps?: {
 		store?: v3.NCMStore;
+		value?: {
+			store?: v3.NCMStore;
+		};
 	};
-	return: FiberNode | null;
+	child?: FiberNode | null;
+	sibling?: FiberNode | null;
+	return?: FiberNode | null;
 }
 
-function findReduxStoreInFiberTree(node: FiberNode | null): v3.NCMStore | null {
-	let currentNode = node;
-	while (currentNode) {
-		if (currentNode.memoizedProps?.store) {
-			return currentNode.memoizedProps.store;
-		}
-		currentNode = currentNode.return;
+function extractStore(node: FiberNode | null | undefined): v3.NCMStore | null {
+	const candidate =
+		node?.memoizedProps?.store ?? node?.memoizedProps?.value?.store;
+	if (
+		candidate &&
+		typeof candidate.getState === "function" &&
+		typeof candidate.subscribe === "function"
+	) {
+		return candidate;
 	}
 	return null;
 }
 
-function findStoreFromRootElement(rootEl: HTMLElement): v3.NCMStore | null {
-	const appEl = rootEl.firstElementChild;
-	if (!appEl) {
-		logger.warn("#root 元素没有子元素", "Adapter V3");
-		return null;
+function findStoreInRootFiber(rootEl: v3.ReactRootElement): v3.NCMStore | null {
+	// React 16 attaches __reactContainere$<id> on #root; BFS handles depth shifts and context Providers.
+	const rootKey = Object.keys(rootEl).find(
+		(key) =>
+			key.startsWith("__reactContainere$") ||
+			key.startsWith("__reactContainer$") ||
+			key.startsWith("__reactFiber$") ||
+			key.startsWith("__reactInternalInstance$"),
+	);
+	const rawEntry = rootKey
+		? (
+				rootEl as unknown as Record<
+					string,
+					({ current?: FiberNode } & FiberNode) | undefined
+				>
+			)[rootKey]
+		: undefined;
+	const start =
+		rootEl._reactRootContainer?._internalRoot?.current ??
+		rawEntry?.current ??
+		rawEntry;
+
+	if (start) {
+		const queue: FiberNode[] = [start];
+		const visited = new Set<FiberNode>();
+		while (queue.length > 0 && visited.size < 64) {
+			const node = queue.shift();
+			if (!node || visited.has(node)) continue;
+			visited.add(node);
+
+			const store = extractStore(node);
+			if (store) return store;
+
+			if (node.child) queue.push(node.child);
+			if (node.sibling) queue.push(node.sibling);
+		}
 	}
+
+	const appEl = rootEl.firstElementChild;
+	if (!appEl) return null;
 
 	const fiberKey = Object.keys(appEl).find(
 		(key) =>
-			key.startsWith("__reactFiber$") || // >= react 17
-			key.startsWith("__reactInternalInstance$"), // < react 17, 网易云使用 react 16.14
+			key.startsWith("__reactFiber$") ||
+			key.startsWith("__reactInternalInstance$"),
 	);
-	if (!fiberKey) {
-		logger.warn("找不到 React Fiber key", "Adapter V3");
-		return null;
-	}
+	if (!fiberKey) return null;
 
-	const startNode = (appEl as unknown as Record<string, FiberNode>)[fiberKey];
-	if (!startNode) {
-		logger.warn("找不到起始 Fiber 节点", "Adapter V3");
-		return null;
+	let cur: FiberNode | null | undefined = (
+		appEl as unknown as Record<string, FiberNode>
+	)[fiberKey];
+	while (cur) {
+		const store = extractStore(cur);
+		if (store) return store;
+		cur = cur.return;
 	}
-
-	return findReduxStoreInFiberTree(startNode);
+	return null;
 }
 
-async function waitForReduxStore(timeoutMs = 10000): Promise<v3.NCMStore> {
+async function waitForReduxStore(
+	findFromDva: () => v3.NCMStore | null,
+	timeoutMs = 30000,
+): Promise<v3.NCMStore> {
+	const immediate = findFromDva();
+	if (immediate) {
+		logger.debug("通过 dva-tool 获取到 Redux Store", "Adapter V3");
+		return immediate;
+	}
+
 	const rootEl = (await waitForElement(
 		SELECTORS.REACT_ROOT,
 	)) as v3.ReactRootElement;
@@ -127,12 +176,16 @@ async function waitForReduxStore(timeoutMs = 10000): Promise<v3.NCMStore> {
 
 	while (elapsedTime < timeoutMs) {
 		try {
-			const store =
-				rootEl._reactRootContainer?._internalRoot?.current?.child?.child
-					?.memoizedProps?.store ?? findStoreFromRootElement(rootEl);
+			const dvaStore = findFromDva();
+			if (dvaStore) {
+				logger.debug("通过 dva-tool 获取到 Redux Store", "Adapter V3");
+				return dvaStore;
+			}
 
-			if (store) {
-				return store;
+			const fiberStore = findStoreInRootFiber(rootEl);
+			if (fiberStore) {
+				logger.debug("通过 Fiber Tree 获取到 Redux Store", "Adapter V3");
+				return fiberStore;
 			}
 		} catch (e) {
 			logger.info("Polling for Redux store failed once:", "Adapter V3", e);
@@ -173,19 +226,15 @@ export class V3NcmAdapter extends BaseNcmAdapter {
 		if (import.meta.env.DEV) {
 			patchInternalLogger(require, () => this.isInternalLoggingEnabled);
 		}
+
+		// Wait for the store first so app.chunk has initialized its modules before we look them up.
+		this.reduxStore = await waitForReduxStore(() =>
+			this.findReduxStoreFromDva(require),
+		);
+
 		this.initializeAudioPlayer(require);
 		this.initializeEventAdapter(require);
 		this.initializeStorage(require);
-
-		const store = this.findReduxStoreFromDva(require);
-
-		if (store) {
-			this.reduxStore = store;
-			logger.debug("通过 dva-tool 获取到 Redux Store", "Adapter V3");
-		} else {
-			logger.warn("回退到 Fiber Tree 遍历方案来寻找 Redux Store", "Adapter V3");
-			this.reduxStore = await waitForReduxStore();
-		}
 
 		if (import.meta.env.DEV) {
 			window.infstore = this.reduxStore;
