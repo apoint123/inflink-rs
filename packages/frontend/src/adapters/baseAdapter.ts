@@ -1,6 +1,7 @@
 import type { INcmAdapter } from "@/adapters/adapter";
 import { PlayModeController } from "@/adapters/playModeController";
 import type {
+	CoverInfo,
 	PlaybackEventMap,
 	PlaybackStatus,
 	PlayMode,
@@ -41,6 +42,7 @@ export abstract class BaseNcmAdapter
 	protected lastDispatchedCoverUrl: string | undefined = undefined;
 	protected currentTrackId: string | null = null;
 	protected currentSongInfo: SongInfo | null = null;
+	private lastResolvedCover: CoverInfo | null | undefined = undefined;
 
 	protected readonly dispatchTimelineThrottled: () => void;
 	protected readonly resetTimelineThrottle: () => void;
@@ -132,7 +134,16 @@ export abstract class BaseNcmAdapter
 		const currentCoverUrl = currentSongInfo.cover?.url;
 		const isCoverChanged = currentCoverUrl !== this.lastDispatchedCoverUrl;
 
-		if (isNewSong || isCoverChanged) {
+		const rawDuration = currentSongInfo.duration;
+		const duration =
+			typeof rawDuration === "number" &&
+			Number.isFinite(rawDuration) &&
+			rawDuration > 0
+				? rawDuration
+				: 0;
+		const durationReady = this.musicDuration === 0 && duration > 0;
+
+		if (isNewSong || isCoverChanged || durationReady) {
 			this.currentSongInfo = currentSongInfo;
 			this.currentTrackId =
 				currentSongInfo.trackId ??
@@ -146,21 +157,38 @@ export abstract class BaseNcmAdapter
 					"BaseNcmAdapter",
 				);
 				this.musicPlayProgress = 0;
-				if (currentSongInfo.duration && currentSongInfo.duration > 0) {
-					this.musicDuration = currentSongInfo.duration;
-				} else {
-					this.musicDuration = 0;
-				}
+				this.musicDuration = duration;
 
+				this.dispatchTimelineUpdateNow();
+			} else if (durationReady) {
+				this.musicDuration = duration;
 				this.dispatchTimelineUpdateNow();
 			}
 
+			if (!isNewSong && !isCoverChanged) {
+				// 避免中断正在进行的封面下载，下载完成后会读取最新的 currentSongInfo
+				if (this.lastResolvedCover !== undefined) {
+					this.dispatch("songChange", {
+						...currentSongInfo,
+						cover: this.lastResolvedCover,
+					});
+				}
+				return;
+			}
+
+			this.lastResolvedCover = undefined;
 			this.coverManager
 				.getCover(currentSongInfo, this.resolutionSetting)
 				.then((result) => {
-					if (isSameSong(result.songInfo, this.currentSongInfo)) {
+					const latestSong = this.currentSongInfo;
+					if (
+						latestSong &&
+						isSameSong(result.songInfo, latestSong) &&
+						result.songInfo.cover?.url === latestSong.cover?.url
+					) {
+						this.lastResolvedCover = result.cover;
 						this.dispatch("songChange", {
-							...result.songInfo,
+							...latestSong,
 							cover: result.cover,
 						});
 					}
@@ -199,10 +227,23 @@ export abstract class BaseNcmAdapter
 				info,
 				this.resolutionSetting,
 			);
-			if (!isSameSong(result.songInfo, this.currentSongInfo)) {
+			const latestSong = this.currentSongInfo;
+			if (
+				!latestSong ||
+				!isSameSong(result.songInfo, latestSong) ||
+				result.songInfo.cover?.url !== latestSong.cover?.url
+			) {
 				return null;
 			}
-			return { ...result.songInfo, cover: result.cover };
+			this.lastResolvedCover = result.cover;
+			const resolvedSong =
+				latestSong.duration && latestSong.duration > 0
+					? latestSong
+					: {
+							...latestSong,
+							duration: result.songInfo.duration ?? latestSong.duration,
+						};
+			return { ...resolvedSong, cover: result.cover };
 		} catch (error) {
 			// 取图中途被更新请求打断: 交给正常 songChange 流程
 			if ((error as Error).name === "AbortError") return null;
