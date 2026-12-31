@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { INcmAdapter } from "@/adapters/adapter";
-import { V2NcmAdapter } from "@/adapters/v2/adapter";
-import { V3NcmAdapter } from "@/adapters/v3/adapter";
+import { NcmAdapter } from "@/adapters/ncmAdapter";
+import { V2NcmDriver } from "@/adapters/v2/driver";
+import { V3NcmDriver } from "@/adapters/v3/driver";
 import logger from "@/utils/logger";
 import type { NcmVersionInfo } from ".";
 
@@ -36,11 +37,11 @@ export function useInfoProvider(version: NcmVersionInfo | null): AdapterState {
 			let adapter: INcmAdapter | null = null;
 			switch (version.adapterVersion) {
 				case "v3": {
-					adapter = new V3NcmAdapter();
+					adapter = new NcmAdapter(new V3NcmDriver());
 					break;
 				}
 				case "v2": {
-					adapter = new V2NcmAdapter();
+					adapter = new NcmAdapter(new V2NcmDriver());
 					break;
 				}
 			}

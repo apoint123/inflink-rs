@@ -1,24 +1,24 @@
+import type { DriverSignals, INcmDriver } from "@/adapters/driver";
 import type {
 	AudioDataInfo,
 	PlaybackStatus,
 	PlayMode,
 	SongInfo,
+	VolumeInfo,
 } from "@/types/api";
 import {
 	DomElementNotFoundError,
 	ReduxStoreNotFoundError,
 } from "@/types/errors";
+import type { OrpheusCommand } from "@/types/global";
 import type { v2 } from "@/types/ncm";
 import {
 	findModule,
 	getWebpackRequire,
-	NcmEventAdapter,
-	type ParsedEventMap,
 	type WebpackRequire,
 	waitForElement,
 } from "@/utils";
 import logger from "@/utils/logger";
-import { BaseNcmAdapter } from "../baseAdapter";
 
 const Controller = typeof ctl !== "undefined" ? ctl : null;
 const DataController = typeof dc !== "undefined" ? dc : null;
@@ -83,14 +83,7 @@ function fromCanonicalPlayMode(playMode: PlayMode): NcmV2PlayMode {
 }
 
 /**
- * 封装了对 v2 播放器实例的混淆 API 调用
- *
- * 这个类的实例代表一个播放器（defPlayer, fmPlayer等）
- *
- * 直接使用混淆后的函数名很脆弱，但考虑到网易云 v2 都不更新了，
- * 直接使用问题也不大
- *
- * 如果某天网易云真的又给 v2 更新了一个版本，这里几乎肯定需要全部修改
+ * 封装对 v2 活动播放器实例（如 defPlayer、fmPlayer）的混淆 API 调用。
  */
 class NcmV2PlayerApi {
 	private readonly playerInstance: v2.PlayerInstance;
@@ -123,14 +116,6 @@ class NcmV2PlayerApi {
 		this.playerInstance.KJ(`mode_${mode}`);
 	}
 
-	public getProgress(): number {
-		return this.playerInstance?.Gn?.() ?? 0;
-	}
-
-	public getDuration(): number {
-		return (this.playerInstance?.tQ ?? 0) * 1000;
-	}
-
 	public getCurrentTrackObject(): v2.PlayerTrack | null {
 		return this.playerInstance.MF?.U() ?? null;
 	}
@@ -156,8 +141,7 @@ class NcmV2ApiClient {
 	}
 
 	public setVolume(level: number): void {
-		const clampedLevel = Math.max(0, Math.min(1, level));
-		Controller?.cefPlayer?.F6(clampedLevel);
+		Controller?.cefPlayer?.F6(level);
 	}
 
 	public setMuted(mute: boolean): void {
@@ -194,7 +178,9 @@ interface FiberNode {
 	return: FiberNode | null;
 }
 
-// 网易云v2的store路径包含每次启动都变化的哈希，所以得每次都寻找它
+/**
+ * 通过 React Fiber 树查找网易云 v2 的 Redux Store 实例。
+ */
 async function findReduxStore(selector: string): Promise<v2.NCMStore> {
 	const rootEl = await waitForElement(selector);
 	if (!rootEl) {
@@ -238,13 +224,18 @@ async function findReduxStore(selector: string): Promise<v2.NCMStore> {
 	return store;
 }
 
-export class V2NcmAdapter extends BaseNcmAdapter {
+/**
+ * 网易云音乐 V2 客户端驱动。
+ * 负责连接 V2 的 Redux Store、混淆播放器实例与 `cefPlayer` 事件，
+ * 向 `NcmAdapter` 提供只读状态提取、变更通知和原子控制命令。
+ */
+export class V2NcmDriver implements INcmDriver {
+	public readonly playStateSource = "store" as const;
+
 	private reduxStore: v2.NCMStore | null = null;
 	private unsubscribeStore: (() => void) | null = null;
-	private readonly eventAdapter: NcmEventAdapter;
+	private signals: DriverSignals | null = null;
 	private readonly apiClient = new NcmV2ApiClient();
-
-	private lastPlayMode: NcmV2PlayMode | undefined = undefined;
 
 	private ncmWantsAudioData = false;
 	private pluginWantsAudioData = false;
@@ -254,20 +245,14 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 		| v2.V2AudioPlayerModule["a"]["audioplayer"]["audioPlayerPcmData$"]
 		| null = null;
 
-	constructor() {
-		super();
-		this.eventAdapter = new NcmEventAdapter();
-	}
-
 	private get activePlayerApi(): NcmV2PlayerApi | null {
 		const currentPlayerInstance = this.apiClient.getActivePlayerInstance();
-		if (currentPlayerInstance) {
-			return new NcmV2PlayerApi(currentPlayerInstance);
-		}
-		return null;
+		return currentPlayerInstance
+			? new NcmV2PlayerApi(currentPlayerInstance)
+			: null;
 	}
 
-	public async initialize(): Promise<void> {
+	public async connect(): Promise<void> {
 		this.reduxStore = await findReduxStore("#portal_root");
 
 		const require = await getWebpackRequire();
@@ -276,20 +261,61 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 		if (import.meta.env.DEV) {
 			window.infstore = this.reduxStore;
 		}
+	}
 
-		this.unsubscribeStore = this.reduxStore.subscribe(() =>
-			this.onStateChanged(),
-		);
+	public subscribe(signals: DriverSignals): void {
+		this.signals = signals;
 
-		try {
-			this.volume = this.apiClient.getVolume();
-			this.isMuted = this.apiClient.isMuted();
-		} catch (e) {
-			logger.warn("初始化获取音量状态失败:", "Adapter V2", e);
+		if (this.reduxStore) {
+			let lastPlayMode: string | undefined;
+			let lastPlayState: number | undefined;
+
+			this.unsubscribeStore = this.reduxStore.subscribe(() => {
+				const playingState = this.reduxStore?.getState()?.playing;
+				if (!playingState) return;
+
+				signals.invalidateSong();
+
+				if (playingState.playMode !== lastPlayMode) {
+					lastPlayMode = playingState.playMode;
+					signals.invalidatePlayMode();
+				}
+
+				if (playingState.playingState !== lastPlayState) {
+					lastPlayState = playingState.playingState;
+					signals.invalidatePlayState();
+				}
+			});
 		}
 
-		this.registerNcmEvents();
-		this.onStateChanged();
+		try {
+			this.apiClient.addVolumeListener(this.onVolumeChanged);
+			this.apiClient.addMuteListener(this.onMuteChanged);
+		} catch (e) {
+			logger.error("注册音量事件监听失败:", "Driver V2", e);
+		}
+	}
+
+	public disconnect(): void {
+		if (this.unsubscribeStore) {
+			this.unsubscribeStore();
+			this.unsubscribeStore = null;
+		}
+
+		try {
+			this.apiClient.removeVolumeListener(this.onVolumeChanged);
+			this.apiClient.removeMuteListener(this.onMuteChanged);
+		} catch (e) {
+			logger.error("清理原生事件监听时发生错误:", "Driver V2", e);
+		}
+
+		this.stopAudioData();
+		this.signals = null;
+		logger.debug("Disconnected.", "Driver V2");
+	}
+
+	public getEventCommander(): OrpheusCommand | undefined {
+		return undefined;
 	}
 
 	public hasNativeSmtcSupport(): boolean {
@@ -300,42 +326,28 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 		if (import.meta.env.DEV) {
 			if (window.APP_CONF) {
 				window.APP_CONF.console = enabled;
-				logger.info(`内部日志已${enabled ? "开启" : "关闭"}`, "Adapter V2");
+				logger.info(`内部日志已${enabled ? "开启" : "关闭"}`, "Driver V2");
 			} else {
 				logger.warn(
 					"未找到 window.APP_CONF, 无法把内部日志打印到控制台上",
-					"Adapter V2",
+					"Driver V2",
 				);
 			}
 		}
 	}
 
-	public dispose(): void {
-		if (this.unsubscribeStore) {
-			this.unsubscribeStore();
-			this.unsubscribeStore = null;
-		}
-		this.eventAdapter.dispose();
-		this.unregisterNcmEvents();
-
-		logger.debug("Disposed.", "Adapter V2");
-	}
-
 	public getCurrentSongInfo(): SongInfo | null {
-		const playerApi = this.activePlayerApi;
-		const trackObject = playerApi?.getCurrentTrackObject() ?? null;
+		const trackObject = this.activePlayerApi?.getCurrentTrackObject() ?? null;
 		const songData = trackObject?.data;
 
 		if (!songData) {
 			return null;
 		}
 
-		const getDuration = () => {
-			if (typeof songData.duration === "number" && songData.duration > 0) {
-				return songData.duration;
-			}
-			return undefined;
-		};
+		const duration =
+			typeof songData.duration === "number" && songData.duration > 0
+				? songData.duration
+				: undefined;
 
 		if (typeof songData.id === "string") {
 			const lrcid = trackObject?.from?.lrcid;
@@ -346,9 +358,9 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 				authorName:
 					songData.artists?.map((v) => v.name).join(" / ") || "未知作者",
 				albumName: songData.album?.name || "未知专辑",
-				cover: songData.album.picUrl ? { url: songData.album.picUrl } : null,
-				ncmId: ncmId,
-				duration: getDuration(),
+				cover: songData.album?.picUrl ? { url: songData.album.picUrl } : null,
+				ncmId,
+				duration,
 				trackId: String(songData.id || trackObject?.uiOpts?.playId || ncmId),
 			};
 		}
@@ -365,7 +377,7 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 					albumName: programCache.radio?.name || "未知播单",
 					cover: programCache.coverUrl ? { url: programCache.coverUrl } : null,
 					ncmId: programCache.id,
-					duration: getDuration(),
+					duration,
 					trackId: String(programCache.id || songData.programId),
 				};
 			}
@@ -378,7 +390,7 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 				albumName: songData.radio?.name || "未知播单",
 				cover: radioPic ? { url: radioPic } : null,
 				ncmId: songData.programId,
-				duration: getDuration(),
+				duration,
 				trackId: String(songData.programId || songData.id),
 			};
 		}
@@ -390,7 +402,7 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 			albumName: songData.album?.name || "未知专辑",
 			cover: songData.album?.picUrl ? { url: songData.album.picUrl } : null,
 			ncmId: songData.id,
-			duration: getDuration(),
+			duration,
 			trackId: String(songData.id),
 		};
 	}
@@ -401,6 +413,48 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 			return toCanonicalPlayMode(currentNcmMode);
 		}
 		return { isShuffling: false, repeatMode: "None" };
+	}
+
+	public getPlaybackStatus(): PlaybackStatus {
+		const state = this.reduxStore?.getState()?.playing?.playingState;
+		return state === V2_REDUX_PLAY_STATE.PLAYING ? "Playing" : "Paused";
+	}
+
+	public getVolumeInfo(): VolumeInfo | null {
+		try {
+			return {
+				volume: this.apiClient.getVolume(),
+				isMuted: this.apiClient.isMuted(),
+			};
+		} catch (e) {
+			logger.warn("获取音量状态失败:", "Driver V2", e);
+			return null;
+		}
+	}
+
+	public startAudioData(
+		onData: (data: AudioDataInfo | AudioDataInfo[]) => void,
+	): void {
+		this.pluginWantsAudioData = true;
+		this.syncAudioDataState();
+
+		if (this.v2AudioPlayerPcmData$ && !this.pcmSubscription) {
+			this.pcmSubscription = this.v2AudioPlayerPcmData$.subscribe(onData);
+		}
+	}
+
+	public stopAudioData(): void {
+		if (!this.pluginWantsAudioData && !this.pcmSubscription) {
+			return;
+		}
+
+		this.pluginWantsAudioData = false;
+		this.syncAudioDataState();
+
+		if (this.pcmSubscription) {
+			this.pcmSubscription.unsubscribe();
+			this.pcmSubscription = null;
+		}
 	}
 
 	public play(): void {
@@ -419,24 +473,22 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 		this.activePlayerApi?.previous();
 	}
 
-	public seekTo(positionMs: number): void {
-		if (this.musicDuration > 0) {
-			const progressRatio = positionMs / this.musicDuration;
-			this.activePlayerApi?.seek(progressRatio);
+	public seekTo(positionMs: number, durationMs: number): void {
+		if (durationMs > 0) {
+			this.activePlayerApi?.seek(positionMs / durationMs);
 		}
 	}
 
-	protected applyInternalPlayMode(mode: PlayMode): void {
-		const targetNcmMode = fromCanonicalPlayMode(mode);
-		this.activePlayerApi?.switchMode(targetNcmMode);
+	public applyPlayMode(mode: PlayMode): void {
+		this.activePlayerApi?.switchMode(fromCanonicalPlayMode(mode));
 	}
 
-	public setVolume(level: number): void {
-		this.apiClient.setVolume(level);
+	public setVolume(clampedLevel: number): void {
+		this.apiClient.setVolume(clampedLevel);
 	}
 
-	public toggleMute(): void {
-		this.apiClient.setMuted(!this.isMuted);
+	public toggleMute(currentMuted: boolean): void {
+		this.apiClient.setMuted(!currentMuted);
 	}
 
 	private initializeV2AudioData(require: WebpackRequire): void {
@@ -457,7 +509,7 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 		if (!audioMod?.a?.audioplayer) {
 			logger.warn(
 				"未找到 V2 audioplayer 模块，音频数据功能不可用",
-				"Adapter V2",
+				"Driver V2",
 			);
 			return;
 		}
@@ -486,7 +538,7 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 		try {
 			parentObj.audioplayer = proxy;
 		} catch (e) {
-			logger.error("挂载 V2 Proxy 失败", "Adapter V2", e);
+			logger.error("挂载 V2 Proxy 失败", "Driver V2", e);
 		}
 	}
 
@@ -495,132 +547,13 @@ export class V2NcmAdapter extends BaseNcmAdapter {
 		this.originalSetAudioDataEnabled?.(shouldEnable);
 	}
 
-	protected onAudioDataSubscriptionStarted(): void {
-		this.pluginWantsAudioData = true;
-		this.syncAudioDataState();
-
-		if (this.v2AudioPlayerPcmData$ && !this.pcmSubscription) {
-			this.pcmSubscription = this.v2AudioPlayerPcmData$.subscribe(
-				this.onAudioDataUpdate,
-			);
-		}
-	}
-
-	protected onAudioDataSubscriptionEnded(): void {
-		this.pluginWantsAudioData = false;
-		this.syncAudioDataState();
-
-		if (this.pcmSubscription) {
-			this.pcmSubscription.unsubscribe();
-			this.pcmSubscription = null;
-		}
-	}
-
-	private onStateChanged(): void {
-		if (!this.reduxStore) return;
-		const playingState = this.reduxStore.getState()?.playing;
-		if (!playingState) return;
-
-		const currentSongInfo = this.getCurrentSongInfo();
-
-		this.processSongInfoChange(currentSongInfo);
-
-		const trackObject = this.activePlayerApi?.getCurrentTrackObject();
-		const newDuration = trackObject?.data?.duration || 0;
-		if (newDuration > 0) {
-			this.musicDuration = newDuration;
-		}
-
-		const newPlayMode = playingState.playMode;
-		if (
-			isValidNcmPlayMode(newPlayMode) &&
-			newPlayMode &&
-			newPlayMode !== this.lastPlayMode
-		) {
-			this.lastPlayMode = newPlayMode;
-			this.dispatch("playModeChange", this.getPlayMode());
-		}
-
-		const newReduxState = playingState.playingState;
-		let newPlayStatus: PlaybackStatus;
-
-		switch (newReduxState) {
-			case V2_REDUX_PLAY_STATE.PLAYING:
-				newPlayStatus = "Playing";
-				break;
-			default:
-				newPlayStatus = "Paused";
-				break;
-		}
-
-		this.updatePlayState(newPlayStatus);
-	}
-
-	private registerNcmEvents(): void {
-		this.eventAdapter.addEventListener("progressUpdate", this.onProgressUpdate);
-		this.eventAdapter.addEventListener("seekUpdate", this.onSeekUpdate);
-
-		try {
-			this.apiClient.addVolumeListener(this.onVolumeChanged);
-			this.apiClient.addMuteListener(this.onMuteChanged);
-		} catch (e) {
-			logger.error("注册音量事件监听失败:", "Adapter V2", e);
-		}
-	}
-
-	private unregisterNcmEvents(): void {
-		this.eventAdapter.removeEventListener(
-			"progressUpdate",
-			this.onProgressUpdate,
-		);
-		this.eventAdapter.removeEventListener("seekUpdate", this.onSeekUpdate);
-
-		try {
-			this.apiClient.removeVolumeListener(this.onVolumeChanged);
-			this.apiClient.removeMuteListener(this.onMuteChanged);
-		} catch (e) {
-			logger.error("清理原生事件监听时发生错误:", "Adapter V2", e);
-		}
-	}
-
-	private readonly onProgressUpdate = (
-		e: ParsedEventMap["progressUpdate"],
-	): void => {
-		if (!this.isProgressForCurrentTrack(e.detail.playId)) return;
-		this.updateTimeline(e.detail.currentMs);
-	};
-
-	private readonly onSeekUpdate = (e: ParsedEventMap["seekUpdate"]): void => {
-		if (!this.isProgressForCurrentTrack(e.detail.playId)) return;
-		this.musicPlayProgress = e.detail.currentMs;
-		this.resetTimelineThrottle();
-	};
-
 	private readonly onVolumeChanged = (
 		payload: v2.CefPlayerVolumePayload,
 	): void => {
-		this.updateVolume(payload.volume, this.isMuted);
+		this.signals?.invalidateVolume({ volume: payload.volume });
 	};
 
 	private readonly onMuteChanged = (payload: v2.CefPlayerMutePayload): void => {
-		this.updateVolume(this.volume, payload.mute);
-	};
-
-	private readonly onAudioDataUpdate = (
-		data: AudioDataInfo | AudioDataInfo[],
-	): void => {
-		let payload = data;
-		if (Array.isArray(data)) {
-			if (data.length > 0) {
-				// biome-ignore lint/style/noNonNullAssertion: 肯定有
-				payload = data[0]!;
-			} else {
-				return;
-			}
-		}
-
-		if (payload) {
-			this.dispatch("audioDataUpdate", payload as AudioDataInfo);
-		}
+		this.signals?.invalidateVolume({ isMuted: payload.mute });
 	};
 }
