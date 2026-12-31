@@ -55,7 +55,9 @@ if (api.getPlaybackStatus() === "Paused") {
 	api.play();
 }
 
-const onTimelineUpdate = (event: CustomEvent<{ currentTime: number; totalTime: number }>) => {
+const onTimelineUpdate = (
+	event: CustomEvent<{ currentTime: number; totalTime: number }>,
+) => {
 	const { currentTime, totalTime } = event.detail;
 	console.log(`播放进度 ${currentTime} / ${totalTime}`);
 };
@@ -82,7 +84,7 @@ api.removeEventListener("timelineUpdate", onTimelineUpdate);
 | ------------ | --------------------- | -------------------------------------- |
 | `songName`   | `string`              | 歌曲名                                 |
 | `albumName`  | `string`              | 专辑名                                 |
-| `authorName` | `string`              | 艺术家名，多位艺术家时使用 ` / ` 连接  |
+| `authorName` | `string`              | 艺术家名，多位艺术家时使用 `/` 连接    |
 | `cover`      | `CoverInfo \| null`   | 封面信息，可能同时包含 `blob` 和 `url` |
 | `ncmId`      | `number`              | 网易云歌曲 ID                          |
 | `duration`   | `number \| undefined` | 歌曲时长，单位毫秒                     |
@@ -157,11 +159,15 @@ if (!api) {
 	throw new Error("InfLink-rs 不可用");
 }
 
-const onSongChange = (event: CustomEvent<{ songName: string; authorName: string }>) => {
+const onSongChange = (
+	event: CustomEvent<{ songName: string; authorName: string }>,
+) => {
 	console.log("切歌:", event.detail.songName, event.detail.authorName);
 };
 
-const onVolumeChange = (event: CustomEvent<{ volume: number; isMuted: boolean }>) => {
+const onVolumeChange = (
+	event: CustomEvent<{ volume: number; isMuted: boolean }>,
+) => {
 	console.log("音量变化:", event.detail.volume, event.detail.isMuted);
 };
 

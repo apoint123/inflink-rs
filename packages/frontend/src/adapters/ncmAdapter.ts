@@ -69,7 +69,7 @@ export class NcmAdapter
 
 	private readonly audioDataListeners = new Set<AudioDataListener>();
 
-	constructor(driver: INcmDriver) {
+	public constructor(driver: INcmDriver) {
 		super();
 		this.driver = driver;
 		[

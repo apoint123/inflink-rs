@@ -84,7 +84,7 @@ export function useInfoProvider(version: NcmVersionInfo | null): AdapterState {
 		};
 
 		let cleanupProvider: (() => void) | undefined;
-		initializeProvider().then((cleanup) => {
+		void initializeProvider().then((cleanup) => {
 			if (typeof cleanup === "function") {
 				cleanupProvider = cleanup;
 			}

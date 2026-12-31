@@ -11,6 +11,7 @@
 3. 根据提示重启网易云音乐
 
 ### 手动安装
+
 1. [安装 Betterncm 插件](https://github.com/std-microblock/BetterNCM-Installer/releases/latest)
 2. 在 [Release 页面](https://github.com/apoint123/inflink-rs/releases/latest)下载最新版本
 3. 将插件文件 (以 `.plugin` 结尾) 复制到 `C:\betterncm\plugins` 文件夹下 (或者你指定的自定义数据目录)
@@ -33,32 +34,32 @@
 
 ## 支持上传到 SMTC 的信息
 
-* 播放状态 (暂停或播放)
-* 曲目信息
-  * 歌曲名
-  * 艺术家名 (使用 ` / ` 连接多个艺术家)
-  * 专辑名
-  * 封面 (分辨率可自选)
-  * 歌曲 ID (包含在 “流派” 信息中，可用于精确匹配歌曲。格式为 `NCM-{ID}`)
-* 播放进度 (每秒更新一次，精确到 1 厘秒)
-* 随机模式 (是或否)
-* 循环模式 (单曲循环、列表循环、顺序播放)
+- 播放状态 (暂停或播放)
+- 曲目信息
+  - 歌曲名
+  - 艺术家名 (使用 `/` 连接多个艺术家)
+  - 专辑名
+  - 封面 (分辨率可自选)
+  - 歌曲 ID (包含在 “流派” 信息中，可用于精确匹配歌曲。格式为 `NCM-{ID}`)
+- 播放进度 (每秒更新一次，精确到 1 厘秒)
+- 随机模式 (是或否)
+- 循环模式 (单曲循环、列表循环、顺序播放)
 
 ## 支持的 SMTC 控制能力
 
-* 上一首
-* 下一首
-* 播放
-* 暂停
-* 跳转
-* 随机播放
-* 循环播放
+- 上一首
+- 下一首
+- 播放
+- 暂停
+- 跳转
+- 随机播放
+- 循环播放
 
 **注意**: 网易云音乐把随机和循环模式做到一个按钮里了，因此这两个按钮的工作方式比较特殊：
 
-* 如果开启随机播放，就会固定开启列表循环。
+- 如果开启随机播放，就会固定开启列表循环。
 
-* 如果已经开了随机播放，切换循环模式会退出随机播放并设置为顺序播放。
+- 如果已经开了随机播放，切换循环模式会退出随机播放并设置为顺序播放。
 
 更多细节请自行点击这两个按钮来了解
 
@@ -75,10 +76,10 @@ InfLink-rs 会向全局暴露 `window.InfLinkApi`，供其他 BetterNCM 插件�
 const api = window.InfLinkApi;
 
 if (api) {
-  console.log(api.getCurrentSong());
-  api.addEventListener("songChange", (event) => {
-    console.log("当前歌曲:", event.detail.songName);
-  });
+	console.log(api.getCurrentSong());
+	api.addEventListener("songChange", (event) => {
+		console.log("当前歌曲:", event.detail.songName);
+	});
 }
 ```
 
@@ -90,9 +91,9 @@ if (api) {
 
 先决条件：
 
-* Node.js (v24+)
-* pnpm 12
-* Rust 工具链
+- Node.js (v24+)
+- pnpm 12
+- Rust 工具链
 
 1. 克隆仓库
 

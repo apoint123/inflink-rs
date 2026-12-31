@@ -91,7 +91,7 @@ export class TypedEventTarget<M extends ValueIsEvent<M>> extends EventTarget {
 	 *
 	 * The event listener is appended to target's event listener list and is not
 	 * appended if it has the same type, callback, and capture. */
-	override addEventListener<T extends keyof M & string>(
+	public override addEventListener<T extends keyof M & string>(
 		type: T,
 		listener: TypedEventListenerOrEventListenerObject<M, T> | null,
 		options?: boolean | AddEventListenerOptions,
@@ -105,7 +105,7 @@ export class TypedEventTarget<M extends ValueIsEvent<M>> extends EventTarget {
 
 	/** Removes the event listener in target's event listener list with the same
 	 * type, callback, and options. */
-	override removeEventListener<T extends keyof M & string>(
+	public override removeEventListener<T extends keyof M & string>(
 		type: T,
 		callback: TypedEventListenerOrEventListenerObject<M, T> | null,
 		options?: EventListenerOptions | boolean,
@@ -123,7 +123,7 @@ export class TypedEventTarget<M extends ValueIsEvent<M>> extends EventTarget {
 	 * was not invoked, and false otherwise.
 	 * @deprecated To ensure type safety use `dispatchTypedEvent` instead.
 	 */
-	override dispatchEvent(event: Event): boolean {
+	public override dispatchEvent(event: Event): boolean {
 		return super.dispatchEvent(event);
 	}
 

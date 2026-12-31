@@ -88,7 +88,7 @@ function fromCanonicalPlayMode(playMode: PlayMode): NcmV2PlayMode {
 class NcmV2PlayerApi {
 	private readonly playerInstance: v2.PlayerInstance;
 
-	constructor(playerInstance: v2.PlayerInstance) {
+	public constructor(playerInstance: v2.PlayerInstance) {
 		this.playerInstance = playerInstance;
 	}
 

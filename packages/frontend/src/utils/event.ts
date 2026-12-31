@@ -42,7 +42,7 @@ export class NcmEventAdapter extends TypedEventTarget<ParsedEventMap> {
 		Set<EventMap[EventName]>
 	>();
 
-	constructor(cmder?: OrpheusCommand) {
+	public constructor(cmder?: OrpheusCommand) {
 		super();
 		this.nativeCmder = cmder || window.legacyNativeCmder;
 		this.registerNativeEvents();

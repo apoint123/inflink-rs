@@ -125,7 +125,7 @@ export class AudioPlayerWrapper {
 	 */
 	private pluginAudioDataCallback: ((data: AudioDataInfo) => void) | undefined;
 
-	constructor(audioPlayer: AudioPlayer) {
+	public constructor(audioPlayer: AudioPlayer) {
 		this.audioPlayer = audioPlayer;
 		this.patchAudioDataMethods();
 	}

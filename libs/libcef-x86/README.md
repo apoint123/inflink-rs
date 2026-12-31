@@ -3,7 +3,7 @@
 网易云音乐 v2（32 位）用的 libcef 导入库，直接从客户端自带的 `libcef.dll` 生成。
 
 上游 `BetterNCM/libcef` 子模块里的 `libcef.lib` 是某个历史遗留的极老版本 CEF 的导入库。
-它缺失了 CEF 在后续版本中引入的大量现代 C-API，遗留了大量早已被 Chromium / CEF 
+它缺失了 CEF 在后续版本中引入的大量现代 C-API，遗留了大量早已被 Chromium / CEF
 废弃并删除的历史陈旧符号，又混进了 `chrome_elf`、`libcef_dll_wrapper` 等其它模块的符号。
 直接用它会出现「链接期找不到符号」或者「链接通过但运行时找不到入口点」两种情况，
 因此 x86 目标改用这里的副本（见 `packages/backend/build.rs`）。

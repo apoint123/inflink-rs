@@ -1,0 +1,104 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"vcs": {
+		"enabled": true,
+		"clientKind": "git",
+		"useIgnoreFile": true
+	},
+	"files": {
+		"ignoreUnknown": false,
+		"includes": ["**", "!!**/libcef"]
+	},
+	"formatter": {
+		"enabled": true,
+		"indentStyle": "tab"
+	},
+	"linter": {
+		"enabled": true,
+		"domains": {
+			"types": "recommended",
+			"project": "recommended"
+		},
+		"rules": {
+			"preset": "recommended",
+			"suspicious": {
+				"noUnnecessaryConditions": "off",
+				"useArraySortCompare": "warn",
+				"noImportCycles": {
+					"level": "warn",
+					"options": {
+						"ignoreTypes": true
+					}
+				}
+			},
+			"complexity": {
+				"noUselessSwitchCase": "off",
+				"useArrayFind": "warn"
+			},
+			"style": {
+				"useConsistentMemberAccessibility": {
+					"level": "warn",
+					"options": {
+						"accessibility": "explicit"
+					}
+				}
+			},
+			"nursery": {
+				// Types domain
+				"noFloatingPromises": "warn",
+				"noMisusedPromises": "warn",
+				"noUnsafeUnaryMinus": "warn",
+				"useExhaustiveSwitchCases": {
+					"level": "warn",
+					"options": {
+						"requireExplicitCase": true
+					}
+				},
+				"useStringStartsEndsWith": "warn",
+				"noBaseToString": "warn",
+				"useAwaitThenable": "warn",
+				"noUnsafePlusOperands": "warn",
+				"noUnsafeReturn": "warn",
+				"useIncludes": "warn",
+
+				// Project domain
+				"noSelfImport": "warn",
+
+				// Markdown
+				"useConsistentHeadingLevel": "warn",
+				"useFencedCodeLanguage": "warn",
+				"useSingleTopLevelHeading": "warn"
+			}
+		}
+	},
+	"assist": {
+		"enabled": true,
+		"actions": {
+			"source": {
+				"organizeImports": "on"
+			}
+		}
+	},
+	"javascript": {
+		"formatter": {
+			"quoteStyle": "double"
+		}
+	},
+	"css": {
+		"parser": {
+			"tailwindDirectives": true,
+			"cssModules": true
+		}
+	},
+	"html": {
+		"experimentalFullSupportEnabled": true,
+		"formatter": {
+			"enabled": true
+		}
+	},
+	"markdown": {
+		"parser": {
+			"frontmatter": true
+		}
+	}
+}

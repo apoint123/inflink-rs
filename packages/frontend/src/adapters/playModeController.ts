@@ -71,7 +71,7 @@ export class PlayModeController {
 			case "Track":
 				return { isShuffling: false, repeatMode: "None" };
 			// AI 模式下点击循环按钮，切换到列表循环
-			default:
+			case "AI":
 				return { isShuffling: false, repeatMode: "List" };
 		}
 	}

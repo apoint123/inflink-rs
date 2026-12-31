@@ -341,34 +341,38 @@ declare module "plugin" {
 	export type HijackOperation = import("./manifest").HijackAction;
 
 	export class NCMPlugin extends EventTarget {
-		readonly pluginPath: string;
-		readonly injects: NCMInjectPlugin[];
-		readonly manifest: PluginManifest;
-		readonly finished: boolean;
-		readonly devMode: boolean;
-		constructor(manifest: PluginManifest, pluginPath: string, devMode: boolean);
-		haveConfigElement(): boolean;
+		public readonly pluginPath: string;
+		public readonly injects: NCMInjectPlugin[];
+		public readonly manifest: PluginManifest;
+		public readonly finished: boolean;
+		public readonly devMode: boolean;
+		public constructor(
+			manifest: PluginManifest,
+			pluginPath: string,
+			devMode: boolean,
+		);
+		public haveConfigElement(): boolean;
 	}
 
 	export class NCMInjectPlugin extends EventTarget {
-		readonly filePath: string;
-		readonly pluginPath: string;
-		readonly manifest: PluginManifest;
-		readonly configViewElement: HTMLElement | null;
-		readonly mainPlugin: NCMPlugin;
-		readonly loadError: Error | null;
-		readonly finished: boolean;
-		constructor(mainPlugin: NCMPlugin, filePath: string);
-		onLoad(fn: (selfPlugin: NCMInjectPlugin) => void): void;
-		onConfig(fn: (toolsBox: any) => HTMLElement): void;
-		onAllPluginsLoaded(
+		public readonly filePath: string;
+		public readonly pluginPath: string;
+		public readonly manifest: PluginManifest;
+		public readonly configViewElement: HTMLElement | null;
+		public readonly mainPlugin: NCMPlugin;
+		public readonly loadError: Error | null;
+		public readonly finished: boolean;
+		public constructor(mainPlugin: NCMPlugin, filePath: string);
+		public onLoad(fn: (selfPlugin: NCMInjectPlugin) => void): void;
+		public onConfig(fn: (toolsBox: any) => HTMLElement): void;
+		public onAllPluginsLoaded(
 			fn: (loadedPlugins: Window["loadedPlugins"], evt: CustomEvent) => void,
 		): void;
 
-		getConfig<T>(key: string): T | undefined;
-		getConfig<T>(key: string, defaultValue: T): T;
-		setConfig<T>(key: string, value: T): void;
-		_getConfigElement(): HTMLElement | null;
+		public getConfig<T>(key: string): T | undefined;
+		public getConfig<T>(key: string, defaultValue: T): T;
+		public setConfig<T>(key: string, value: T): void;
+		public _getConfigElement(): HTMLElement | null;
 	}
 }
 
@@ -426,20 +430,20 @@ declare module "loader" {
 	export function enableSafeMode(): Promise<void>;
 
 	export class PluginLoadError extends Error {
-		readonly pluginPath: string;
-		readonly rawError: Error;
-		constructor(
+		public readonly pluginPath: string;
+		public readonly rawError: Error;
+		public constructor(
 			pluginPath: string,
 			rawError: Error,
 			message?: string,
 			options?: ErrorOptions,
 		);
-		toString(): string;
+		public toString(): string;
 	}
 
 	export class DependencyResolveError extends Error {
-		constructor(message?: string, options?: ErrorOptions);
-		toString(): string;
+		public constructor(message?: string, options?: ErrorOptions);
+		public toString(): string;
 	}
 
 	export const isSafeMode: () => boolean;

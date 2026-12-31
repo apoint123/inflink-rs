@@ -5,21 +5,16 @@
 ### Patch Changes
 
 - 237454f: fix(ui): 修复 Alert 组件在网易云 V2 环境下 SVG 图标尺寸异常放大的问题
-  
   - 为 `.alert svg` 补充 `width: auto; height: auto;` 重置规则，防止宿主全局 `svg` 样式覆盖警告图标与关闭按钮图标尺寸。
 - 2d7cd5e: fix(ui): 修复 Combobox 选择预设项或失焦时封面分辨率设置未保存的问题
-  
   - 在 `Combobox` 选中选项、按 `Enter`、`Tab` 或外部点击失焦时，将最新值直接传入 `onBlur` 回调，避免同步读取父组件过期状态闭包导致未写入 `localStorage`。
   - 跟踪输入框焦点状态以覆盖按 `Tab` 切走焦点或 `Escape` 收起后失焦的提交场景，并避免 `Enter` 匹配预设项时重复触发 `onBlur`。
 - 870ec2f: fix: 补充 `subApp.chunk` 的 hijack 规则以禁用子入口触发的内置 SMTC
-  
   - 在 `manifest.json` 的 `hijacks[">=3.1.21"]` 中新增 `orpheus://orpheus/pub/hybrid/subApp.chunk` 匹配项，覆盖网易云 `subApp` 入口内的 `setSMTCEnable` 方法，避免子页面触发内置 SMTC 会话与插件产生双会话冲突。
 - c9cf58d: fix: 为网易云版本检测增加多级兜底以避免返回 0.0.0
-  
   - 在 `betterncm.ncm.getNCMVersion()` 不可用或返回占位值 `0.0.0` 时，依次通过 `legacyNativeCmder.call("update.getVersion", "core")`、`navigator.userAgent` 与 `localStorage` 中的 `CURRENT_VERSION` 兜底识别版本，并统一规范为三段版本号。
   - 全部探测失败时根据 `localStorage` 主题键推断兜底适配器版本，避免固定回退到 `v3` 导致 V2 客户端初始化异常。
 - d639cea: fix: 修复页面隐藏时时间轴更新频率下降的问题
-  
   - 将 `throttle` 的窗口判定改为比较调用时刻与上次执行时刻，不再使用 `setTimeout` 复位。
   - 页面隐藏时后台计时器节流不再拖长节流窗口，时间轴更新保持约 1 秒一次，避免与每秒到达的进度事件相位错开而降到约 2 秒一次。
 
@@ -28,24 +23,21 @@
 ### Minor Changes
 
 - 3f40019: feat: 新增播放状态实时调试面板
-  
   - 在设置页新增「调试面板」入口，支持通过悬浮窗口实时监控当前的播放器状态数据
   - 实时监听适配器事件，展示歌曲元数据、播放/暂停状态、时间线进度、播放模式与音量信息
   - 调试窗口支持自由拖拽移动与调整尺寸，适配日间/夜间主题，并提供字段值一键复制功能
 - 51af393: feat: 支持点击系统媒体卡片的空白处把网易云音乐拉到前台
-  
+
   原先通过 `MediaPlayer` 的自动 SMTC 与会话交互，而媒体框架会把自造的隐形窗口写进会话，激活会话会把一个不可见窗口置前，看不到任何变化。现改用`ISystemMediaTransportControlsInterop::GetForWindow`，把插件自己建的隐藏顶层窗口写进会话，并在该窗口的窗口过程里把网易云主窗口置于前台。
 - b4a066c: perf: 封面数据从之前的 Base64 编解码改为直接传输二进制给后端，提升性能
 
 ### Patch Changes
 
 - ca2480f: fix: 修复播放部分本地音频时无法正确获取播放进度的问题
-  
   - 引入内部音轨唯一标识 `trackId`，修复因将十六进制哈希误当十进制解析而错误拦截底层进度事件（`PlayProgress`/`Seek`）的问题。
   - 新增 `isSameSong` 判定工具，并移除已废弃的 `isSameSongId`；修复连续播放无在线匹配的本地音频（`ncmId` 皆为 0）时切歌识别失效及总时长错误的问题。
   - 同步重构完善 V2/V3 适配器及 `useBackendConnection` 的本地音频识别与补发逻辑。
 - 9d3a478: fix: 修复 SMTC 启动及开启时可能出现空白元数据的问题
-  
   - 规范 SMTC 显示时序，确保元数据在启用 SMTC 之前派发，由前端统一处理 SMTC 可见性控制，避免未接收到曲目信息时在 SMTC 上展示空白元数据。
   - 后端 SMTC 会话与 Dispatcher 随页面常驻，禁用时仅隐藏 SMTC，后台持续静默更新播放元数据与状态，重新启用时立即可见当前曲目。
 - 7fcde9d: chore: 移除设置 UI 中自定义的字体样式
