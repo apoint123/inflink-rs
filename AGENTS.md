@@ -118,3 +118,22 @@ InfLink-rs 是一个为**网易云音乐**桌面客户端（基于 BetterNCM 插
 由于此项目是一个注入到网易云音乐内的插件，因此不可避免地要进行逆向工程。需要理解网易云内部模块或原生调用时，由 AI 自主分析项目现有适配器、类型定义、客户端已加载的脚本及其调用链，并通过断点、日志和最小化实验验证。明确区分已证实的行为与待验证的推断，禁止随意猜测逆向细节。只有缺少关键资料或访问条件、无法继续判断时，才向用户提出具体问题。
 
 访问网易云内部的对象或方法时，必须判空、使用可选链或空值合并操作符。定义 TS 类型时，尽量声明为可空的，除非它确实不可能不存在。
+
+## 六、测试与端到端验证
+
+### 1. 测试体系与目录隔离
+
+- **单元与前端竞态集成测试**：
+  - 前端使用 `packages/frontend/vitest.config.ts` 验证 `useBackendConnection` 的显示时序与竞态不变量。
+  - 后端使用 `cargo test -p backend` 运行各模块单测及无 CEF 依赖的 WinRT 隐藏 SMTC 会话回归。
+- **跨进程与真机端到端测试（`packages/e2e`）**：
+  - `gsmtc-probe`（`packages/e2e/src/`）提供 `snapshot`、`wait`、`record`、`cmd`、`window` 子命令。
+  - Node 侧工具位于 `packages/e2e/lib/`：`cdp.ts`（原生 `WebSocket` CDP 客户端）、`discord-mock.ts`（`\\.\pipe\discord-ipc-0` Mock 服务端）、`probe.ts`（`gsmtc-probe` 封装）和 `ncm-launcher.ts`（网易云查找、端口检查及远程调试启动）。
+
+### 2. 常用命令
+
+- `pnpm test:unit`：运行前端 `vitest` 与后端 `cargo test -p backend`。
+- `pnpm test:e2e:self`：构建 `gsmtc-probe` 并运行无需网易云客户端的自测（探测 CLI、Mock IPC 帧协议、查找器与端口检测）。
+- `pnpm launch:ncm`：查找网易云音乐，检测端口占用，带 `--remote-debugging-port` 启动（支持 `--check`、`--port <num>`、`--no-wait`）。
+- `pnpm probe:e2e <snapshot|wait|record|cmd|window> [args]`：单独调用 `gsmtc-probe` 探测当前系统 GSMTC 会话与隐藏窗口。
+- `pnpm test:e2e` / `pnpm test:e2e:stability` / `pnpm test:e2e:all`：运行真机冒烟、稳定性及串行全量 E2E（默认连接端口 `9222`，可通过 `NCM_CDP_PORT` 覆盖；端口不可达时自动跳过）。
