@@ -44,8 +44,7 @@ export interface AppendOrPrependHijackAction extends HijackActionBase {
  * 劫持动作定义
  */
 export type HijackAction =
-	| ReplaceOrRegexHijackAction
-	| AppendOrPrependHijackAction;
+	ReplaceOrRegexHijackAction | AppendOrPrependHijackAction;
 
 /**
  * 注入脚本项

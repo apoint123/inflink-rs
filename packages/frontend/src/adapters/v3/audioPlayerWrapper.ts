@@ -10,11 +10,7 @@ import type { AudioDataInfo } from "@/types/api";
 import logger from "@/utils/logger";
 
 export type PlayStatusEventType =
-	| "playstate"
-	| "end"
-	| "playprogress"
-	| "buffering"
-	| "seek";
+	"playstate" | "end" | "playprogress" | "buffering" | "seek";
 
 export interface PlayProgressInfo {
 	playId: string;
@@ -47,11 +43,7 @@ export interface BufferingInfo {
 }
 
 export type PlayStatusEventPayload =
-	| PlayProgressInfo
-	| SeekInfo
-	| PlayStateInfo
-	| EndInfo
-	| BufferingInfo;
+	PlayProgressInfo | SeekInfo | PlayStateInfo | EndInfo | BufferingInfo;
 
 export interface AudioPlayer {
 	/**

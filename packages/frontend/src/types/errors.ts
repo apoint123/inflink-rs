@@ -20,6 +20,4 @@ export class InconsistentStateError extends Error {
 }
 
 export type NcmAdapterError =
-	| DomElementNotFoundError
-	| ReduxStoreNotFoundError
-	| InconsistentStateError;
+	DomElementNotFoundError | ReduxStoreNotFoundError | InconsistentStateError;
