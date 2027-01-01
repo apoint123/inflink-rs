@@ -111,9 +111,7 @@ jobs:
 
       - name: 打包插件文件
         shell: pwsh
-        run: |
-          Compress-Archive -Path packages/frontend/dist/* -DestinationPath InfLink-rs.zip
-          Rename-Item -Path InfLink-rs.zip -NewName InfLink-rs.plugin
+        run: 7z a -tzip -mm=Deflate -mx=9 -mfb=258 -mpass=15 InfLink-rs.plugin .\packages\frontend\dist\*
 
       - name: 生成 Artifact Attestation
         uses: actions/attest-build-provenance@v4
