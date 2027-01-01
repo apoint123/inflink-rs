@@ -1,5 +1,6 @@
 [workspace]
-members = ["packages/backend", "packages/cef-safe"]
+members = ["packages/backend", "packages/cef-safe", "packages/e2e"]
+default-members = ["packages/backend", "packages/cef-safe"]
 
 resolver = "3"
 

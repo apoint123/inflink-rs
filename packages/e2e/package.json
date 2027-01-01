@@ -1,0 +1,14 @@
+{
+	"name": "e2e",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"scripts": {
+		"build:probe": "cargo build -p e2e",
+		"probe": "node ./scripts/run-probe.ts",
+		"launch:ncm": "node ./scripts/launch-ncm.ts",
+		"test": "node --test ./tests/smoke.test.ts",
+		"test:self": "cargo build -p e2e && node --test ./tests/self.test.ts",
+		"typecheck": "tsrs -p tsconfig.json"
+	}
+}

@@ -15,7 +15,11 @@
 		"gen:proto": "buf generate",
 		"lint": "biome check . --error-on-warnings",
 		"format": "biome format . --write",
-		"typecheck": "tsrs -b && tsrs -p scripts/tsconfig.json",
+		"typecheck": "tsrs -b && tsrs -p scripts/tsconfig.json && tsrs -p packages/e2e/tsconfig.json",
+		"test:e2e": "pnpm --filter e2e test",
+		"test:e2e:self": "pnpm --filter e2e test:self",
+		"probe:e2e": "pnpm --filter e2e probe",
+		"launch:ncm": "pnpm --filter e2e launch:ncm",
 		"prepare": "husky",
 		"cs:add": "changeset add",
 		"cs:version": "changeset version && node ./scripts/sync-versions.ts"
