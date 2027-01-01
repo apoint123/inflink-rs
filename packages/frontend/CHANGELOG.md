@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.4.2
+
+### Patch Changes
+
+- fef189d: fix: 为封面图片获取增加超时控制
+  
+  - 为 `CoverManager.getCover()` 增加 8 秒超时，超时后记录警告并回退到仅使用封面 URL，避免请求卡住导致 `songChange` 一直阻塞。
+- 80a09a4: fix(discord): 修复字段长度限制、本地歌曲链接、无时长曲目及重连冷却问题
+  
+  - 对超长或单字符曲目字段做截断与兼容处理，避免整条 Activity 更新被 Discord 拒绝。
+  - 未匹配云端的本地歌曲回退到主页链接，修复无时长曲目不发送卡片、暂停状态重复发包以及重连冷却未按实际时间计算的问题。
+- 686d877: fix: 修复歌曲时长晚于切歌事件到达时未更新的问题
+  
+  - 歌曲时长在切歌后才就绪时，更新 `musicDuration`、派发 `timelineUpdate` 并复用已缓存封面重新派发 `songChange`，避免中断正在进行的封面下载。
+- 3ca5394: fix(v3): 修复冷启动较慢时获取 Redux Store 超时的问题
+  
+  - 等待 Redux Store 就绪后再扫描 `AudioPlayer`、`Bridge` 与存储模块，轮询期间每次重试 `dva-tool`，并扩展 `#root` Fiber 遍历查找与 30 秒超时。
+- eb7bf36: perf(backend): 移除 env-filter 并切换 Release 优化级别至 z
+  
+  - 移除 `tracing-subscriber` 的 `env-filter` 特性及关联正则依赖（`regex-syntax`、`regex-automata`、`matchers`），在 `logger.rs` 中改用 `Targets` 与 `LevelFilter::TRACE` 过滤日志，不再解析 `RUST_LOG` 环境变量。
+  - 将工作区 Release 配置的 `opt-level` 从 `3` 调整为 `"z"`，x64 / x86 后端 DLL 体积分别降至 `707 KiB` / `581 KiB`（双 DLL 合计 `2.98 MiB` → `1.26 MiB`，`-57.7%`），按发布流程打包的 `.plugin` 约 `795.2 KiB`。
+- 5e91b6e: refactor(adapter): 将 V2/V3 适配器重构为引擎与驱动组合架构
+  
+  - 引入 `INcmDriver` 与 `DriverSignals` 契约，以统一的 `NcmAdapter` 组合具体版本驱动（`V2NcmDriver`、`V3NcmDriver`），替代原 `BaseNcmAdapter` 继承体系。
+  - 将 `NcmEventAdapter` 托管、生命周期编排、播放状态机去重、时间线防串轨与节流、冷启动初始进度恢复、音量边界钳位及音频数据归一化统一收敛至 `NcmAdapter`，各版本驱动仅负责底层连接、只读状态提取、变更通知与原子控制命令。
+- ee1d76c: refactor(ipc): 将前后端通信协议迁移至 Protobuf 与外部化 ArrayBuffer
+  
+  - 新增 `protocol/inflink.proto` 统一定义 `AppMessage`、`SmtcEvent`、`LogEntry` 等前后端通信契约，接入 `buf` / `protoc-gen-es`（`pnpm run gen:proto`）与 `protox` / `prost-build` 代码生成，并在 CI 中校验生成产物与运行 Rust 单元测试。
+  - 将前后端命令下发、SMTC 事件回传与日志转发从 JSON 迁移为 Protobuf 二进制编解码并经外部化 `ArrayBuffer` 传输，移除 `dispatchWithArrayBuffer`、`CommandResult` 及生产依赖中的 `serde` / `serde_json`。
+  - 统一原生命令入口 `dispatch(size, fillCallback)` 返回空串表示成功、非空串表示错误说明，并为 `ExternalArrayBuffer` 补充只读回传接口（`from_bytes` / `close`）。
+
 ## 3.4.1
 
 ### Patch Changes
