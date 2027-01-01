@@ -6,7 +6,12 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { type CdpTarget, listTargets, selectNcmMainTarget } from "./cdp.ts";
+import {
+	CdpClient,
+	type CdpTarget,
+	listTargets,
+	selectNcmMainTarget,
+} from "./cdp.ts";
 
 /** 固定搜索的网易云音乐安装根目录。 */
 export const NCM_SEARCH_ROOTS: readonly string[] = [
@@ -43,6 +48,7 @@ export interface LaunchNcmResult {
 	port: number;
 	pid: number | undefined;
 	cdpReady: boolean;
+	appVersion: string | null;
 	target: CdpTarget | null;
 }
 
@@ -182,6 +188,32 @@ export async function waitForCdpTarget(
 	}
 }
 
+/** 通过 CDP 读取网易云页面全局 `APP_CONF.appver` 版本号；读取失败或超时时返回 `null`。 */
+export async function readNcmAppVersion(
+	port: number,
+	timeoutMs = 5_000,
+): Promise<string | null> {
+	let client: CdpClient | null = null;
+	try {
+		const connected = await CdpClient.connect(port);
+		client = connected.client;
+		const version = await client.waitFor<string | null>(
+			`(() => {
+				if (typeof APP_CONF === "undefined" || !APP_CONF || !APP_CONF.appver) {
+					return null;
+				}
+				return String(APP_CONF.appver);
+			})()`,
+			{ timeoutMs, pollMs: 150, label: "读取 APP_CONF.appver" },
+		);
+		return version;
+	} catch {
+		return null;
+	} finally {
+		client?.close();
+	}
+}
+
 /**
  * 查找网易云客户端、检查调试端口占用并以 `--remote-debugging-port` 启动。
  *
@@ -250,16 +282,19 @@ export async function launchNcm(
 			port,
 			pid: child.pid,
 			cdpReady: false,
+			appVersion: null,
 			target: null,
 		};
 	}
 
 	const target = await waitForCdpTarget(port, options.timeoutMs ?? 20_000);
+	const appVersion = await readNcmAppVersion(port);
 	return {
 		exePath,
 		port,
 		pid: child.pid,
 		cdpReady: true,
+		appVersion,
 		target,
 	};
 }

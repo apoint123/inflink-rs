@@ -10,6 +10,7 @@ import {
 	findNcmExecutable,
 	isPortAvailable,
 	launchNcm,
+	readNcmAppVersion,
 } from "../lib/ncm-launcher.ts";
 
 const { values } = parseArgs({
@@ -30,7 +31,12 @@ if (values.check) {
 	const exePath = findNcmExecutable();
 	const checkPort = port ?? 9222;
 	const portAvailable = await isPortAvailable(checkPort);
-	console.log(JSON.stringify({ exePath, port: checkPort, portAvailable }));
+	const appVersion = portAvailable
+		? null
+		: await readNcmAppVersion(checkPort, 2_000);
+	console.log(
+		JSON.stringify({ exePath, port: checkPort, portAvailable, appVersion }),
+	);
 	process.exit(exePath && portAvailable ? 0 : 1);
 }
 
