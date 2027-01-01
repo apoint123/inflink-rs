@@ -524,4 +524,46 @@ describe("useBackendConnection 竞态与显示时序不变量", () => {
 		expect(h.adapter.nextSong).toHaveBeenCalledTimes(1);
 		expect(h.adapter.seekTo).toHaveBeenCalledWith(12_345);
 	});
+
+	it("页面卸载后迟到的封面解析与状态事件不再向后端派发命令", async () => {
+		const h = await setupHarness();
+		activeUnmount = h.unmount;
+
+		h.jotaiStore.set(h.storeModule.smtcEnabledAtom, true);
+		await h.mount();
+
+		const pendingCover = deferred<ArrayBuffer>();
+		act(() => {
+			h.adapter.emitSongChange(
+				makeSong({
+					songName: "Unloading Song",
+					ncmId: 9001,
+					cover: {
+						url: "https://example.com/unload.jpg",
+						blob: {
+							arrayBuffer: () => pendingCover.promise,
+						} as unknown as Blob,
+					},
+				}),
+			);
+		});
+		await flushMicrotasks();
+		h.native.dispatched.length = 0;
+
+		window.dispatchEvent(new Event("beforeunload"));
+		h.native.dispatched.length = 0;
+
+		// 卸载后在途封面完成以及后续状态变更都不应再调用 inflink.dispatch
+		act(() => {
+			pendingCover.resolve(new Uint8Array([1, 2, 3]).buffer);
+			h.adapter.dispatch("playStateChange", "Playing");
+			h.adapter.dispatch("timelineUpdate", {
+				currentTime: 5_000,
+				totalTime: 180_000,
+			});
+		});
+		await flushMicrotasks();
+
+		expect(h.native.dispatched).toHaveLength(0);
+	});
 });

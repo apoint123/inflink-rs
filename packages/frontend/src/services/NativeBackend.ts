@@ -140,6 +140,10 @@ class NativeBackend {
 	 * 缺失响应（如后端返回空指针被宿主转为 `undefined`）或其他非字符串值均视为失败。
 	 */
 	private sendCommand(label: string, msg: AppMessage): boolean {
+		if (!this.isActive) {
+			return false;
+		}
+
 		const bytes = toBinary(AppMessageSchema, msg);
 		if (bytes.byteLength === 0) {
 			logger.error(`命令 '${label}' 编码结果为空。`, "Native Bridge");
@@ -198,6 +202,7 @@ class NativeBackend {
 			this.beforeunloadRegistered = true;
 			window.addEventListener("beforeunload", () => {
 				if (this.isActive) {
+					this.updateGeneration++;
 					this.disableDiscordRpc();
 					this.disableSmtcSession();
 					this.call("terminate");
@@ -343,6 +348,8 @@ class NativeBackend {
 	 * 返回错误时返回 false —— 调用方不应据此更新"已送达"状态。
 	 */
 	public async update(songInfo: SongInfo): Promise<boolean> {
+		if (!this.isActive) return false;
+
 		this.updateGeneration++;
 		const generation = this.updateGeneration;
 
@@ -351,15 +358,15 @@ class NativeBackend {
 		if (songInfo.cover?.blob) {
 			try {
 				coverBytes = new Uint8Array(await songInfo.cover.blob.arrayBuffer());
-
-				// 等待期间可能有更新的更新插了进来, 这时候这次更新已经没有意义了
-				if (generation !== this.updateGeneration) return false;
 			} catch (e) {
 				logger.warn(
 					`读取封面二进制数据失败: ${(e as Error).message}`,
 					"Native Bridge",
 				);
 			}
+
+			// 等待封面期间可能发生更新覆盖或后端终止
+			if (!this.isActive || generation !== this.updateGeneration) return false;
 		}
 
 		return this.dispatchMetadata(songInfo, coverBytes);
