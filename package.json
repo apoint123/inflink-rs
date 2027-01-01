@@ -18,6 +18,8 @@
 		"typecheck": "tsrs -b && tsrs -p scripts/tsconfig.json && tsrs -p packages/e2e/tsconfig.json",
 		"test:unit": "pnpm --filter frontend test && cargo test -p backend",
 		"test:e2e": "pnpm --filter e2e test",
+		"test:e2e:stability": "pnpm --filter e2e test:stability",
+		"test:e2e:all": "pnpm --filter e2e test:all",
 		"test:e2e:self": "pnpm --filter e2e test:self",
 		"probe:e2e": "pnpm --filter e2e probe",
 		"launch:ncm": "pnpm --filter e2e launch:ncm",

@@ -8,6 +8,8 @@
 		"probe": "node ./scripts/run-probe.ts",
 		"launch:ncm": "node ./scripts/launch-ncm.ts",
 		"test": "node --test ./tests/smoke.test.ts",
+		"test:stability": "node --test ./tests/stability.test.ts",
+		"test:all": "node --test --test-concurrency=1 ./tests/smoke.test.ts ./tests/stability.test.ts",
 		"test:self": "cargo build -p e2e && node --test ./tests/self.test.ts",
 		"typecheck": "tsrs -p tsconfig.json"
 	}

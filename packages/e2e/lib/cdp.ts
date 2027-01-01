@@ -187,9 +187,31 @@ export class CdpClient {
 		}
 	}
 
-	/** 刷新当前页面。 */
-	public async reload(ignoreCache = false): Promise<void> {
+	/** 刷新当前页面并等待新文档完成替换。 */
+	public async reload(ignoreCache = false, timeoutMs = 15_000): Promise<void> {
+		const token = `${Date.now()}-${Math.random()}`;
+		await this.eval(`window.__inflinkReloadToken = ${JSON.stringify(token)};`, {
+			awaitPromise: false,
+		});
 		await this.send("Page.reload", { ignoreCache });
+		const deadline = Date.now() + timeoutMs;
+		while (true) {
+			try {
+				const sameDoc = await this.eval<boolean>(
+					`window.__inflinkReloadToken === ${JSON.stringify(token)}`,
+					{ awaitPromise: false },
+				);
+				if (!sameDoc) {
+					return;
+				}
+			} catch {
+				// 页面销毁/切换上下文期间 eval 会短暂报错，继续轮询新文档
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(`等待 Page.reload 进入新文档超时 (${timeoutMs}ms)`);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
 	}
 
 	/** 读取已捕获的控制台日志副本。 */

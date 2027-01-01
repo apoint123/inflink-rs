@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { CdpClient, listTargets } from "../lib/cdp.ts";
+import { CdpClient } from "../lib/cdp.ts";
 import { MockDiscordIpcServer } from "../lib/discord-mock.ts";
 import {
 	probeCmd,
@@ -18,19 +18,18 @@ import {
 	startProbeRecord,
 } from "../lib/probe.ts";
 import { resolveCdpPort } from "./helpers.ts";
-
-interface ApiSongInfo {
-	songName: string;
-	authorName: string;
-	albumName: string;
-	ncmId: number;
-	duration?: number;
-}
-
-interface ApiVolumeInfo {
-	volume: number;
-	isMuted: boolean;
-}
+import {
+	type ApiSongInfo,
+	type ApiVolumeInfo,
+	ensureSilenced,
+	FADE_OUT_WAIT_MS,
+	findFatalBackendLogs,
+	isCdpReachable,
+	STORAGE_KEYS as KEYS,
+	setStorage,
+	switchToNextSong,
+	waitPauseFadeOut,
+} from "./ncm-helpers.ts";
 
 interface SavedState {
 	smtcEnabled: string | null;
@@ -42,84 +41,7 @@ interface SavedState {
 	volume: ApiVolumeInfo;
 }
 
-const KEYS = {
-	smtcEnabled: "inflink-rs.smtc-enabled",
-	discordEnabled: "inflink-rs.discord_enabled",
-	discordShowPaused: "inflink-rs.discord_show_paused",
-	backendLogLevel: "inflink-rs.backendLogLevel",
-} as const;
-
 const cdpPort = resolveCdpPort();
-
-async function isCdpReachable(port: number): Promise<boolean> {
-	try {
-		await listTargets(port);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-function setStorage(client: CdpClient, key: string, value: string | null) {
-	const expr =
-		value === null
-			? `localStorage.removeItem(${JSON.stringify(key)})`
-			: `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)})`;
-	return client.eval<void>(expr);
-}
-
-const FADE_OUT_WAIT_MS = 1_200;
-
-/** 尝试将网易云设为静音并确认生效；失败时返回 false。 */
-async function ensureMuted(client: CdpClient): Promise<boolean> {
-	const current = await client.eval<ApiVolumeInfo>(
-		"window.InfLinkApi.getVolume()",
-	);
-	if (current.isMuted) {
-		return true;
-	}
-
-	await client.eval("window.InfLinkApi.toggleMute()");
-	try {
-		await client.waitFor<boolean>(
-			"window.InfLinkApi.getVolume().isMuted === true",
-			{ timeoutMs: 3_000, pollMs: 100, label: "等待网易云进入静音状态" },
-		);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/** 将音量归零并确保处于静音状态（双保险，避免 setVolume 隐式取消静音导致出声）。 */
-async function ensureSilenced(client: CdpClient): Promise<boolean> {
-	if (!(await ensureMuted(client))) {
-		return false;
-	}
-	await client.eval("window.InfLinkApi.setVolume(0)");
-	try {
-		await client.waitFor<boolean>(
-			"window.InfLinkApi.getVolume().volume === 0",
-			{ timeoutMs: 3_000, pollMs: 100, label: "等待音量归零" },
-		);
-	} catch {
-		return false;
-	}
-	return ensureMuted(client);
-}
-
-/** 暂停后等待网易云淡出动画结束，避免恢复音量时播放出淡出尾音。 */
-async function waitPauseFadeOut(client: CdpClient): Promise<void> {
-	await client.eval("window.InfLinkApi.pause()");
-	await client
-		.waitFor<boolean>(`window.InfLinkApi.getPlaybackStatus() === "Paused"`, {
-			timeoutMs: 5_000,
-			pollMs: 100,
-			label: "等待前端进入 Paused",
-		})
-		.catch(() => {});
-	await new Promise((resolve) => setTimeout(resolve, FADE_OUT_WAIT_MS));
-}
 
 describe("InfLink-rs E2E smoke", () => {
 	let available = false;
@@ -364,26 +286,10 @@ describe("InfLink-rs E2E smoke", () => {
 			"切歌前必须保持静音且音量为 0",
 		);
 
-		await cdp.eval("window.InfLinkApi.next()");
-		let nextSong: ApiSongInfo | null = null;
-		try {
-			nextSong = await cdp.waitFor<ApiSongInfo | null>(
-				`(() => {
-					const cur = window.InfLinkApi.getCurrentSong();
-					if (!cur) return null;
-					const changed = cur.ncmId !== ${beforeSong.ncmId} || cur.songName !== ${JSON.stringify(beforeSong.songName)};
-					return changed ? cur : null;
-				})()`,
-				{
-					timeoutMs: 8_000,
-					pollMs: 150,
-					label: "等待下一首切换完成",
-				},
-			);
-		} catch {
+		const nextSong = await switchToNextSong(cdp, beforeSong);
+		if (!nextSong) {
 			return t.skip("播放列表可能仅有一首曲目，下一首未发生变化");
 		}
-		assert.ok(nextSong);
 
 		const nextSmtc = await probeWait({
 			...(nextSong.ncmId > 0 ? { ncmId: nextSong.ncmId } : {}),
@@ -626,13 +532,7 @@ describe("InfLink-rs E2E smoke", () => {
 			);
 		}
 
-		const fatalLogs = cdp
-			.getConsoleLogs()
-			.filter(
-				(entry) =>
-					entry.text.includes("lock poisoned") ||
-					entry.text.includes("FFI call panicked"),
-			);
+		const fatalLogs = findFatalBackendLogs(cdp);
 		assert.deepEqual(
 			fatalLogs,
 			[],
