@@ -12,6 +12,7 @@ use std::{
     thread,
 };
 
+use prost::Message;
 use tracing::{
     error,
     warn,
@@ -21,10 +22,9 @@ use crate::{
     discord,
     model::{
         AppMessage,
-        CommandResult,
-        CommandStatus,
         SharedMetadata,
     },
+    proto,
     smtc_core::{
         self,
         SmtcContext,
@@ -166,53 +166,21 @@ fn run_dispatcher_loop(rx: &Receiver<AppMessage>) {
     }
 }
 
-pub fn send_command(json: &str, binary: Option<Vec<u8>>) -> String {
-    let mut command: AppMessage = match serde_json::from_str(json) {
-        Ok(cmd) => cmd,
-        Err(e) => {
-            return serde_json::to_string(&CommandResult {
-                status: CommandStatus::Error,
-                message: Some(format!("JSON 解析失败: {e}")),
-            })
-            .expect("序列化错误响应时出错");
-        }
+/// 解码 Protobuf 编码的 `AppMessage` 字节并投递给 Dispatcher 线程。
+pub fn dispatch_bytes(bytes: &[u8]) -> Result<(), String> {
+    let proto_msg =
+        proto::AppMessage::decode(bytes).map_err(|e| format!("Protobuf 解码失败: {e}"))?;
+    let command = AppMessage::try_from(proto_msg)?;
+
+    let tx = {
+        let guard = GLOBAL_SENDER
+            .lock()
+            .map_err(|e| format!("Dispatcher 锁中毒: {e}"))?;
+        guard
+            .clone()
+            .ok_or_else(|| "Dispatcher 未初始化".to_owned())?
     };
 
-    // 二进制数据由调用方在渲染线程上就地取到 (`dispatchWithArrayBuffer`),
-    // 跟着命令一起进来 —— 二者在同一个参数表里到达, 不存在错配的可能。
-    if let Some(bytes) = binary {
-        match &mut command {
-            AppMessage::UpdateMetadata(update) => update.cover_bytes = Some(bytes),
-            _ => {
-                return serde_json::to_string(&CommandResult {
-                    status: CommandStatus::Error,
-                    message: Some("该命令不接受随附的二进制数据".to_owned()),
-                })
-                .expect("序列化错误响应时出错");
-            }
-        }
-    }
-
-    if let Ok(guard) = GLOBAL_SENDER.lock()
-        && let Some(tx) = guard.as_ref()
-    {
-        if let Err(e) = tx.send(command) {
-            return error_result(format!("发送消息到 Actor 失败: {e}"));
-        }
-        return serde_json::to_string(&CommandResult {
-            status: CommandStatus::Success,
-            message: None,
-        })
-        .expect("序列化成功响应时出错");
-    }
-
-    error_result("Dispatcher 未初始化".into())
-}
-
-fn error_result(msg: String) -> String {
-    serde_json::to_string(&CommandResult {
-        status: CommandStatus::Error,
-        message: Some(msg),
-    })
-    .expect("序列化错误结果时出错")
+    tx.send(command)
+        .map_err(|e| format!("发送消息到 Actor 失败: {e}"))
 }

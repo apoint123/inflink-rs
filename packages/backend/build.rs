@@ -23,4 +23,14 @@ fn main() {
     println!("cargo:rustc-link-search={search_dir}");
     println!("cargo:rustc-link-lib={link_name}");
     println!("cargo:rerun-if-changed={}", lib_path.display());
+
+    let proto_dir = Path::new(&dir).join("../../protocol");
+    let proto_file = proto_dir.join("inflink.proto");
+    let fds =
+        protox::compile([&proto_file], [&proto_dir]).expect("编译 protocol/inflink.proto 失败");
+    prost_build::Config::new()
+        .compile_fds(fds)
+        .expect("生成 Protobuf Rust 代码失败");
+    println!("cargo:rerun-if-changed={}", proto_dir.display());
+    println!("cargo:rerun-if-changed={}", proto_file.display());
 }

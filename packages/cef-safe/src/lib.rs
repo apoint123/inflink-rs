@@ -7,6 +7,7 @@ mod v8;
 mod vtable;
 
 pub use array_buffer::{
+    ArrayBufferCloseOutcome,
     ArrayBufferOutcome,
     ExternalArrayBuffer,
 };

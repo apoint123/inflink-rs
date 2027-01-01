@@ -34,6 +34,20 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
+      - name: 检查 Protobuf 生成文件是否最新
+        shell: pwsh
+        run: |
+          pnpm exec buf generate --error-format github-actions
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $changes = git status --porcelain -- packages/frontend/src/generated
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($changes) {
+            git diff -- packages/frontend/src/generated
+            Write-Host "前端 Protobuf 生成文件已过时，请运行 'pnpm run gen:proto' 并提交更改："
+            Write-Host $changes
+            exit 1
+          }
+
       - name: 检查格式
         run: pnpm run lint
 
@@ -43,8 +57,14 @@ jobs:
       - name: 检查 Rustfmt 格式
         run: cargo fmt --all -- --check
 
-      - name: 检查 Clippy
-        run: cargo clippy --workspace -- -D warnings
+      - name: 检查 Clippy（Debug）
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 检查 Clippy（Release）
+        run: cargo clippy --workspace --release --all-targets -- -D warnings
+
+      - name: 运行测试
+        run: cargo test --workspace
 
       - name: 构建项目
         run: pnpm run build:frontend

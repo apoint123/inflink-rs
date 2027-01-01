@@ -14,8 +14,10 @@ use anyhow::{
     Context,
     Result,
 };
-use serde::Serialize;
+use cef_safe::ExternalArrayBuffer;
+use prost::Message;
 use tracing::{
+    Level,
     Subscriber,
     error,
     trace,
@@ -32,11 +34,25 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
 };
 
-#[derive(Serialize)]
-struct LogEntry {
-    level: String,
-    message: String,
-    target: String,
+use crate::proto;
+
+const fn level_to_proto(level: Level) -> proto::LogLevel {
+    match level {
+        Level::ERROR => proto::LogLevel::Error,
+        Level::WARN => proto::LogLevel::Warn,
+        Level::INFO => proto::LogLevel::Info,
+        Level::DEBUG => proto::LogLevel::Debug,
+        Level::TRACE => proto::LogLevel::Trace,
+    }
+}
+
+fn encode_log_entry(level: Level, message: String, target: String) -> Vec<u8> {
+    proto::LogEntry {
+        level: level_to_proto(level) as i32,
+        message,
+        target,
+    }
+    .encode_to_vec()
 }
 
 struct LoggingCallback {
@@ -99,37 +115,45 @@ where
             let mut message_visitor = MessageVisitor::default();
             event.record(&mut message_visitor);
 
-            let log_entry = LogEntry {
-                level: metadata.level().to_string(),
-                message: message_visitor.message,
-                target: metadata.target().to_string(),
-            };
+            let log_bytes = encode_log_entry(
+                *metadata.level(),
+                message_visitor.message,
+                metadata.target().to_string(),
+            );
+            if log_bytes.is_empty() {
+                return;
+            }
 
-            if let Ok(log_json) = serde_json::to_string(&log_entry) {
-                let post_result = cef_safe::renderer_post_task_in_v8_ctx(context, move || {
-                    let Ok(guard) = LOGGING_CALLBACK.lock() else {
-                        return;
-                    };
+            let post_result = cef_safe::renderer_post_task_in_v8_ctx(context, move || {
+                let Ok(guard) = LOGGING_CALLBACK.lock() else {
+                    return;
+                };
 
-                    if let Some(callback) = guard.as_ref() {
-                        match cef_safe::CefV8Value::try_from_str(&log_json) {
-                            Ok(arg) => {
-                                if let Err(e) =
-                                    callback.v8_function.execute_function(None, vec![arg])
-                                {
-                                    eprintln!("[InfLink-rs] JS 日志回调执行失败: {e}");
-                                }
+                if let Some(callback) = guard.as_ref() {
+                    match ExternalArrayBuffer::from_bytes(log_bytes) {
+                        Ok(transfer) => {
+                            let callback_result = callback
+                                .v8_function
+                                .execute_function(None, vec![transfer.as_v8_value().clone()]);
+                            let outcome = transfer.close();
+                            if !outcome.neutered {
+                                eprintln!(
+                                    "[InfLink-rs] 日志 ArrayBuffer 冻结失败, 泄漏缓冲区以避免悬垂指针"
+                                );
                             }
-                            Err(e) => {
-                                eprintln!("[InfLink-rs] 创建 V8 字符串失败: {e}");
+                            if let Err(e) = callback_result {
+                                eprintln!("[InfLink-rs] JS 日志回调执行失败: {e}");
                             }
                         }
+                        Err(e) => {
+                            eprintln!("[InfLink-rs] 创建日志 ArrayBuffer 失败: {e}");
+                        }
                     }
-                });
-
-                if let Err(e) = post_result {
-                    eprintln!("[InfLink-rs] 提交日志任务到 CEF 失败: {e}");
                 }
+            });
+
+            if let Err(e) = post_result {
+                eprintln!("[InfLink-rs] 提交日志任务到 CEF 失败: {e}");
             }
         }
     }
@@ -289,5 +313,33 @@ pub fn clear_callback() {
         && guard.is_some()
     {
         *guard = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_entries_encode_and_decode_all_levels() {
+        let levels = [
+            (Level::ERROR, proto::LogLevel::Error),
+            (Level::WARN, proto::LogLevel::Warn),
+            (Level::INFO, proto::LogLevel::Info),
+            (Level::DEBUG, proto::LogLevel::Debug),
+            (Level::TRACE, proto::LogLevel::Trace),
+        ];
+
+        for (level, expected_proto_level) in levels {
+            let bytes = encode_log_entry(
+                level,
+                format!("message for {level}"),
+                "backend::logger".to_owned(),
+            );
+            let decoded = proto::LogEntry::decode(bytes.as_slice()).unwrap();
+            assert_eq!(decoded.level, expected_proto_level as i32);
+            assert_eq!(decoded.message, format!("message for {level}"));
+            assert_eq!(decoded.target, "backend::logger");
+        }
     }
 }

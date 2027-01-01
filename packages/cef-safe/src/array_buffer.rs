@@ -179,10 +179,21 @@ pub struct ArrayBufferOutcome {
     pub released_by_cef: bool,
 }
 
-/// 一块借给 JavaScript 填写的外部化 `ArrayBuffer`
+/// 仅释放外部化 `ArrayBuffer` 时的收尾状态
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArrayBufferCloseOutcome {
+    /// 是否成功冻结了 `ArrayBuffer`
+    ///
+    /// 为 `false` 时缓冲区已被刻意泄漏 (见模块文档), 调用方应当记一条告警。
+    pub neutered: bool,
+    /// CEF 是否已经回调过 `release_buffer`
+    pub released_by_cef: bool,
+}
+
+/// 一块在原生与 JavaScript 之间共享的外部化 `ArrayBuffer`
 ///
-/// 缓冲区由本结构体持有; 交给 JS 之后, JS 可以直接读写这块内存, 直到
-/// [`ExternalArrayBuffer::finish`] 冻结它为止。
+/// 缓冲区由本结构体持有; 交给 JS 之后, JS 可以直接访问这块内存, 直到
+/// [`ExternalArrayBuffer::finish`] 或 [`ExternalArrayBuffer::close`] 冻结它为止。
 pub struct ExternalArrayBuffer {
     value: CefV8Value,
     /// 缓冲区本体; 收尾 (或 `Drop`) 之后为 `None`
@@ -191,7 +202,7 @@ pub struct ExternalArrayBuffer {
 }
 
 impl ExternalArrayBuffer {
-    /// 分配 `size` 字节, 并包装成一个外部化的 `ArrayBuffer`
+    /// 分配 `size` 字节的零填充缓冲区, 并包装成一个外部化的 `ArrayBuffer`
     ///
     /// 返回后应当把 [`ExternalArrayBuffer::as_v8_value`] 拿到的值交给 JavaScript
     /// (通常是调用某个 JS 函数), 再用 [`ExternalArrayBuffer::finish`] 取回内容。
@@ -205,7 +216,28 @@ impl ExternalArrayBuffer {
             return Err(CefError::V8ValueCreationFailed("array buffer: 长度为 0"));
         }
 
-        let mut buffer = vec![0_u8; size].into_boxed_slice();
+        Self::from_boxed_slice(vec![0_u8; size].into_boxed_slice())
+    }
+
+    /// 将已有字节直接包装成一个外部化的 `ArrayBuffer`
+    ///
+    /// 适合原生向 JavaScript 传递二进制负载; 回调完成后应调用
+    /// [`ExternalArrayBuffer::close`] 冻结并释放缓冲区。
+    ///
+    /// # Errors
+    ///
+    /// `bytes` 为空, 或 CEF 创建 `ArrayBuffer` 失败时返回
+    /// [`CefError::V8ValueCreationFailed`]。
+    pub fn from_bytes(bytes: Vec<u8>) -> CefResult<Self> {
+        if bytes.is_empty() {
+            return Err(CefError::V8ValueCreationFailed("array buffer: 长度为 0"));
+        }
+
+        Self::from_boxed_slice(bytes.into_boxed_slice())
+    }
+
+    fn from_boxed_slice(mut buffer: Box<[u8]>) -> CefResult<Self> {
+        let size = buffer.len();
         let lease = LeaseHandle::new();
 
         let array_buffer_ptr = unsafe {
@@ -230,21 +262,30 @@ impl ExternalArrayBuffer {
 
     /// 借出内部的 V8 `ArrayBuffer`
     ///
-    /// JavaScript 可以直接读写它指向的内存。冻结之前 (即在 `finish` 之前) 一直有效。
+    /// JavaScript 可以直接读写它指向的内存。冻结之前 (即在 `finish` 或 `close` 之前) 一直有效。
     #[must_use]
     pub const fn as_v8_value(&self) -> &CefV8Value {
         &self.value
     }
 
-    /// 读回内容, 冻结 `ArrayBuffer` 并释放缓冲区
+    /// 冻结 `ArrayBuffer` 并取回内容
     ///
-    /// 无论 JavaScript 回调是否成功, 都应当调用它 —— 冻结与释放都发生在这里。
+    /// 无论 JavaScript 回调是否成功, 都应当调用它 —— 冻结成功时零拷贝移出缓冲区,
+    /// 冻结失败时复制快照并刻意泄漏原缓冲区以避免悬垂指针。
     #[must_use]
     pub fn finish(mut self) -> ArrayBufferOutcome {
         self.take()
     }
 
-    /// 取出内容并收尾; 与 `finish` 共用, 供 `Drop` 兜底
+    /// 冻结 `ArrayBuffer` 并释放缓冲区, 不做任何字节读回
+    ///
+    /// 适合原生向 JavaScript 单向传递数据的场景。
+    #[must_use]
+    pub fn close(mut self) -> ArrayBufferCloseOutcome {
+        self.release_buffer_only()
+    }
+
+    /// 冻结并移出内容; 与 `finish` 共用
     fn take(&mut self) -> ArrayBufferOutcome {
         let Some(buffer) = self.buffer.take() else {
             return ArrayBufferOutcome {
@@ -254,11 +295,34 @@ impl ExternalArrayBuffer {
             };
         };
 
-        // 先读回内容再冻结: 冻结之后这块内存就正式交还给我们了
-        let bytes = buffer.to_vec();
+        let neutered = self.value.neuter_array_buffer();
+        let bytes = if neutered {
+            // 冻结成功后 CEF 已与底层内存断开, 直接移出堆分配避免额外拷贝
+            buffer.into_vec()
+        } else {
+            // 冻结失败时 ArrayBuffer 仍可能被 JavaScript 访问, 宁可泄漏也不能留下悬垂指针
+            let snapshot = buffer.to_vec();
+            std::mem::forget(buffer);
+            snapshot
+        };
+
+        ArrayBufferOutcome {
+            bytes,
+            neutered,
+            released_by_cef: self.lease.is_released(),
+        }
+    }
+
+    /// 仅冻结并释放缓冲区; 与 `close` 和 `Drop` 共用
+    fn release_buffer_only(&mut self) -> ArrayBufferCloseOutcome {
+        let Some(buffer) = self.buffer.take() else {
+            return ArrayBufferCloseOutcome {
+                neutered: false,
+                released_by_cef: self.lease.is_released(),
+            };
+        };
 
         let neutered = self.value.neuter_array_buffer();
-
         if neutered {
             drop(buffer);
         } else {
@@ -266,8 +330,7 @@ impl ExternalArrayBuffer {
             std::mem::forget(buffer);
         }
 
-        ArrayBufferOutcome {
-            bytes,
+        ArrayBufferCloseOutcome {
             neutered,
             released_by_cef: self.lease.is_released(),
         }
@@ -276,9 +339,9 @@ impl ExternalArrayBuffer {
 
 impl Drop for ExternalArrayBuffer {
     fn drop(&mut self) {
-        // 调用方没有取内容就直接丢弃: 按同样的策略收尾 (冻结成功才释放缓冲区)
+        // 调用方未显式收尾就直接丢弃时, 按同样策略冻结并释放 (无需读回字节)
         if self.buffer.is_some() {
-            let _ = self.take();
+            let _ = self.release_buffer_only();
         }
     }
 }

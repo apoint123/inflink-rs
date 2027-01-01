@@ -5,5 +5,6 @@ mod ffi;
 mod ffi_support;
 mod logger;
 mod model;
+mod proto;
 mod smtc_core;
 mod smtc_window;

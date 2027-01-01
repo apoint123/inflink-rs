@@ -1,13 +1,29 @@
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import type { PlaybackStatus, RepeatMode, SongInfo } from "@/types/api";
+import {
+	type AppMessage,
+	AppMessageSchema,
+	DiscordAppNameModeSchema,
+	DiscordConfigSchema,
+	EmptySchema,
+	LogEntrySchema,
+	type DiscordAppNameMode as ProtoDiscordAppNameMode,
+	DiscordDisplayMode as ProtoDiscordDisplayMode,
+	LogLevel as ProtoLogLevel,
+	PlaybackStatus as ProtoPlaybackStatus,
+	RepeatMode as ProtoRepeatMode,
+	type SmtcEvent,
+	SmtcEventSchema,
+	UpdateMetadataSchema,
+	UpdatePlayModeSchema,
+	UpdatePlayStateSchema,
+	UpdateTimelineSchema,
+} from "../generated/inflink_pb";
 import type {
-	AppMessage,
-	CommandResult,
 	ControlMessage,
+	DiscordAppNameMode,
 	DiscordConfigPayload,
-	LogEntry,
-	MetadataCoverPayload,
-	MetadataPayload,
-	SmtcEvent,
+	DiscordDisplayMode,
 } from "../types/backend";
 import type { LogLevel } from "../utils/logger";
 import logger from "../utils/logger";
@@ -17,31 +33,87 @@ const NATIVE_API_PREFIX = "inflink.";
 interface NativeApiMap {
 	initialize: (args?: []) => void;
 	terminate: (args?: []) => void;
-	registerLogger: (args: [callback: (logJson: string) => void]) => void;
+	registerLogger: (args: [callback: (buffer: ArrayBuffer) => void]) => void;
 	registerEventCallback: (
-		args: [callback: (eventJson: string) => void],
+		args: [callback: (buffer: ArrayBuffer) => void],
 	) => void;
 	setLogLevel: (args: [level: LogLevel]) => void;
-	dispatch: (args: [commandJson: string]) => string;
-	dispatchWithArrayBuffer: (
-		args: [
-			commandJson: string,
-			size: number,
-			callback: (buffer: ArrayBuffer) => void,
-		],
-	) => string;
+	dispatch: (
+		args: [size: number, callback: (buffer: ArrayBuffer) => void],
+	) => string | undefined;
 }
 
-const ALL_LOG_LEVELS: Readonly<LogLevel[]> = [
-	"error",
-	"warn",
-	"info",
-	"debug",
-	"trace",
-];
+const LOG_LEVEL_MAP: Readonly<Record<ProtoLogLevel, LogLevel>> = {
+	[ProtoLogLevel.ERROR]: "error",
+	[ProtoLogLevel.WARN]: "warn",
+	[ProtoLogLevel.INFO]: "info",
+	[ProtoLogLevel.DEBUG]: "debug",
+	[ProtoLogLevel.TRACE]: "trace",
+};
 
-function isLogLevel(level: string): level is LogLevel {
-	return ALL_LOG_LEVELS.some((l) => l === level);
+const REPEAT_MODE_MAP: Readonly<Record<RepeatMode, ProtoRepeatMode>> = {
+	None: ProtoRepeatMode.NONE,
+	Track: ProtoRepeatMode.TRACK,
+	List: ProtoRepeatMode.LIST,
+	AI: ProtoRepeatMode.AI,
+};
+
+const DISCORD_DISPLAY_MODE_MAP: Readonly<
+	Record<DiscordDisplayMode, ProtoDiscordDisplayMode>
+> = {
+	Name: ProtoDiscordDisplayMode.NAME,
+	State: ProtoDiscordDisplayMode.STATE,
+	Details: ProtoDiscordDisplayMode.DETAILS,
+};
+
+function toProtoDiscordAppNameMode(
+	mode: DiscordAppNameMode,
+): ProtoDiscordAppNameMode {
+	switch (mode.type) {
+		case "Default":
+			return create(DiscordAppNameModeSchema, {
+				mode: { case: "defaultName", value: create(EmptySchema) },
+			});
+		case "Song":
+			return create(DiscordAppNameModeSchema, {
+				mode: { case: "song", value: create(EmptySchema) },
+			});
+		case "Artist":
+			return create(DiscordAppNameModeSchema, {
+				mode: { case: "artist", value: create(EmptySchema) },
+			});
+		case "Album":
+			return create(DiscordAppNameModeSchema, {
+				mode: { case: "album", value: create(EmptySchema) },
+			});
+		case "Custom":
+			return create(DiscordAppNameModeSchema, {
+				mode: { case: "custom", value: mode.value },
+			});
+	}
+}
+
+function toControlMessage(event: SmtcEvent): ControlMessage | null {
+	switch (event.event.case) {
+		case "play":
+			return { type: "Play" };
+		case "pause":
+			return { type: "Pause" };
+		case "stop":
+			return { type: "Stop" };
+		case "nextSong":
+			return { type: "NextSong" };
+		case "previousSong":
+			return { type: "PreviousSong" };
+		case "toggleShuffle":
+			return { type: "ToggleShuffle" };
+		case "toggleRepeat":
+			return { type: "ToggleRepeat" };
+		case "seekPositionMs":
+			return { type: "Seek", position_ms: event.event.value };
+		case undefined:
+			return null;
+	}
 }
 
 class NativeBackend {
@@ -61,56 +133,49 @@ class NativeBackend {
 		);
 	}
 
-	private dispatch<T extends keyof AppMessage>(
-		type: T,
-		payload: AppMessage[T],
-	): boolean {
-		return (
-			this.handleCommandResult(
-				type as string,
-				this.call("dispatch", [JSON.stringify({ type, payload })]),
-			)?.status === "Success"
-		);
-	}
-
 	/**
-	 * 处理后端对一条命令的返回结果（`dispatch` 与 `dispatchWithArrayBuffer` 共用）
+	 * 编码并通过 `inflink.dispatch` 向后端发送 Protobuf 命令。
 	 *
-	 * 返回解析出的结果；解析不出来时返回 `undefined`。
+	 * 仅在后端明确返回空字符串时视为成功；非空字符串为错误信息，
+	 * 缺失响应（如后端返回空指针被宿主转为 `undefined`）或其他非字符串值均视为失败。
 	 */
-	private handleCommandResult(
-		type: string,
-		resultJson: string,
-	): CommandResult | undefined {
-		if (!resultJson) {
-			logger.error(`命令 '${type}' 未收到任何返回结果。`, "Native Bridge");
-			return undefined;
+	private sendCommand(label: string, msg: AppMessage): boolean {
+		const bytes = toBinary(AppMessageSchema, msg);
+		if (bytes.byteLength === 0) {
+			logger.error(`命令 '${label}' 编码结果为空。`, "Native Bridge");
+			return false;
 		}
 
-		try {
-			const result: CommandResult = JSON.parse(resultJson);
-			if (result.status === "Error") {
-				logger.error(
-					`后端执行命令 '${type}' 时发生错误:`,
-					"Native Bridge",
-					result.message,
-				);
-			}
-			return result;
-		} catch (e) {
-			logger.error(
-				`解析后端返回结果失败:`,
-				"Native Bridge",
-				e,
-				"\n原始结果:",
-				resultJson,
-			);
-			return undefined;
+		const error = this.call("dispatch", [
+			bytes.byteLength,
+			(target: ArrayBuffer) => {
+				new Uint8Array(target).set(bytes);
+			},
+		]);
+
+		if (error === "") {
+			return true;
 		}
+
+		if (typeof error === "string") {
+			logger.error(
+				`后端执行命令 '${label}' 时发生错误:`,
+				"Native Bridge",
+				error,
+			);
+		} else {
+			logger.error(
+				`后端执行命令 '${label}' 未返回有效响应:`,
+				"Native Bridge",
+				error,
+			);
+		}
+
+		return false;
 	}
 
 	/**
-	 * 连接后端（幂等）
+	 * 连接后端（幂等）。
 	 *
 	 * dispatcher 与 SMTC 会话随页面常驻：SMTC/Discord 的开关只是隐藏会话或
 	 * 断开 RPC，不会走到 terminate，因此重复调用 initialize 时不必重建后端，
@@ -144,10 +209,14 @@ class NativeBackend {
 	}
 
 	private registerEventCallback() {
-		const eventCallback = (eventJson: string) => {
+		// 后端会在回调返回后立即 neuter 传入的 ArrayBuffer，必须在同步路径内完成解码。
+		const eventCallback = (buffer: ArrayBuffer) => {
 			try {
-				const event: SmtcEvent = JSON.parse(eventJson);
-				this.controlHandler?.(event);
+				const event = fromBinary(SmtcEventSchema, new Uint8Array(buffer));
+				const msg = toControlMessage(event);
+				if (msg) {
+					this.controlHandler?.(msg);
+				}
 			} catch (e) {
 				logger.error("解析后端事件失败:", "Native Bridge", e);
 			}
@@ -162,12 +231,13 @@ class NativeBackend {
 	}
 
 	private registerLogger() {
-		const logCallback = (logJson: string) => {
+		// 后端会在回调返回后立即 neuter 传入的 ArrayBuffer，必须在同步路径内完成解码。
+		const logCallback = (buffer: ArrayBuffer) => {
 			try {
-				const entry: LogEntry = JSON.parse(logJson);
-				const level = entry.level.toLowerCase();
+				const entry = fromBinary(LogEntrySchema, new Uint8Array(buffer));
+				const level = LOG_LEVEL_MAP[entry.level];
 
-				if (!isLogLevel(level)) {
+				if (!level) {
 					logger.log(`[InfLink BE|${entry.target}] ${entry.message}`);
 					return;
 				}
@@ -206,36 +276,68 @@ class NativeBackend {
 
 	public enableSmtcSession() {
 		if (!this.isActive) return;
-		this.dispatch("EnableSmtc", undefined);
+		this.sendCommand(
+			"EnableSmtc",
+			create(AppMessageSchema, {
+				command: { case: "enableSmtc", value: create(EmptySchema) },
+			}),
+		);
 		logger.info("启用 SMTC 会话", "Native Bridge");
 	}
 
 	public disableSmtcSession() {
 		if (!this.isActive) return;
-		this.dispatch("DisableSmtc", undefined);
+		this.sendCommand(
+			"DisableSmtc",
+			create(AppMessageSchema, {
+				command: { case: "disableSmtc", value: create(EmptySchema) },
+			}),
+		);
 		logger.info("禁用 SMTC 会话", "Native Bridge");
 	}
 
 	public enableDiscordRpc() {
 		if (!this.isActive) return;
-		this.dispatch("EnableDiscord", undefined);
+		this.sendCommand(
+			"EnableDiscord",
+			create(AppMessageSchema, {
+				command: { case: "enableDiscord", value: create(EmptySchema) },
+			}),
+		);
 		logger.info("启用 Discord RPC", "Native Bridge");
 	}
 
 	public disableDiscordRpc() {
 		if (!this.isActive) return;
-		this.dispatch("DisableDiscord", undefined);
+		this.sendCommand(
+			"DisableDiscord",
+			create(AppMessageSchema, {
+				command: { case: "disableDiscord", value: create(EmptySchema) },
+			}),
+		);
 		logger.info("禁用 Discord RPC", "Native Bridge");
 	}
 
 	public updateDiscordConfig(config: DiscordConfigPayload) {
 		if (!this.isActive) return;
-		this.dispatch("DiscordConfig", config);
+		this.sendCommand(
+			"DiscordConfig",
+			create(AppMessageSchema, {
+				command: {
+					case: "discordConfig",
+					value: create(DiscordConfigSchema, {
+						showWhenPaused: config.showWhenPaused,
+						displayMode: DISCORD_DISPLAY_MODE_MAP[config.displayMode],
+						appNameMode: toProtoDiscordAppNameMode(config.appNameMode),
+					}),
+				},
+			}),
+		);
 		logger.debug(`更新 Discord 配置`, "Native Bridge", config);
 	}
 
 	/**
-	 * 发送当前歌曲的元数据（含封面字节）
+	 * 发送当前歌曲的元数据（含可选封面字节）。
 	 *
 	 * @returns 后端是否确认接收。等待封面期间有更新的更新插了进来、或后端
 	 * 返回错误时返回 false —— 调用方不应据此更新"已送达"状态。
@@ -263,74 +365,92 @@ class NativeBackend {
 		return this.dispatchMetadata(songInfo, coverBytes);
 	}
 
-	/**
-	 * 发送元数据更新
-	 *
-	 * 拿到封面字节时走 `dispatchWithArrayBuffer`：一次调用里同时交二进制和命令，
-	 * 后端读回字节后直接把它挂到这条命令上，二者不可能错配。
-	 * 没有字节（或读取失败）时退回普通 `dispatch`，封面交给后端按 URL 取。
-	 */
 	private dispatchMetadata(
 		songInfo: SongInfo,
 		coverBytes: Uint8Array | undefined,
 	): boolean {
-		const payload = this.toMetadataPayload(songInfo, {
-			url: songInfo.cover?.url,
+		const hasCoverBytes = coverBytes !== undefined && coverBytes.byteLength > 0;
+		const metadata = create(UpdateMetadataSchema, {
+			songName: songInfo.songName,
+			authorName: songInfo.authorName,
+			albumName: songInfo.albumName,
+			...(songInfo.cover?.url ? { coverUrl: songInfo.cover.url } : {}),
+			...(typeof songInfo.ncmId === "number" &&
+			Number.isFinite(songInfo.ncmId) &&
+			songInfo.ncmId >= 0
+				? { ncmId: BigInt(Math.trunc(songInfo.ncmId)) }
+				: {}),
+			...(typeof songInfo.duration === "number" &&
+			Number.isFinite(songInfo.duration)
+				? { duration: songInfo.duration }
+				: {}),
+			...(hasCoverBytes ? { coverBytes } : {}),
 		});
 
-		if (!coverBytes || coverBytes.byteLength === 0) {
-			return this.dispatch("UpdateMetadata", payload);
-		}
-
-		// 与前一条 `dispatch` 完全相同的载荷，只是额外捎带一次二进制传输
-		const command = JSON.stringify({ type: "UpdateMetadata", payload });
-		const result = this.handleCommandResult(
+		const ok = this.sendCommand(
 			"UpdateMetadata",
-			this.call("dispatchWithArrayBuffer", [
-				command,
-				coverBytes.byteLength,
-				(target: ArrayBuffer) => {
-					new Uint8Array(target).set(coverBytes);
-				},
-			]),
+			create(AppMessageSchema, {
+				command: { case: "updateMetadata", value: metadata },
+			}),
 		);
 
-		if (result?.status === "Success") {
+		if (ok && hasCoverBytes) {
 			logger.debug(
 				`封面二进制数据已随命令送达后端 (${coverBytes.byteLength} 字节)`,
 				"Native Bridge",
 			);
 		}
-		return result?.status === "Success";
-	}
 
-	private toMetadataPayload(
-		songInfo: SongInfo,
-		cover: MetadataCoverPayload | undefined,
-	): MetadataPayload {
-		return {
-			songName: songInfo.songName,
-			albumName: songInfo.albumName,
-			authorName: songInfo.authorName,
-			cover: cover?.url ? cover : null,
-			ncmId: songInfo.ncmId,
-			duration: songInfo.duration,
-		};
+		return ok;
 	}
 
 	public updatePlayState(status: PlaybackStatus) {
-		this.dispatch("UpdatePlayState", { status });
+		const protoStatus =
+			status === "Playing"
+				? ProtoPlaybackStatus.PLAYING
+				: ProtoPlaybackStatus.PAUSED;
+		this.sendCommand(
+			"UpdatePlayState",
+			create(AppMessageSchema, {
+				command: {
+					case: "updatePlayState",
+					value: create(UpdatePlayStateSchema, { status: protoStatus }),
+				},
+			}),
+		);
 	}
 
 	public updateTimeline(timeline: { currentTime: number; totalTime: number }) {
-		this.dispatch("UpdateTimeline", timeline);
+		this.sendCommand(
+			"UpdateTimeline",
+			create(AppMessageSchema, {
+				command: {
+					case: "updateTimeline",
+					value: create(UpdateTimelineSchema, {
+						currentTime: timeline.currentTime,
+						totalTime: timeline.totalTime,
+					}),
+				},
+			}),
+		);
 	}
 
 	public updatePlayMode(playMode: {
 		isShuffling: boolean;
 		repeatMode: RepeatMode;
 	}) {
-		this.dispatch("UpdatePlayMode", playMode);
+		this.sendCommand(
+			"UpdatePlayMode",
+			create(AppMessageSchema, {
+				command: {
+					case: "updatePlayMode",
+					value: create(UpdatePlayModeSchema, {
+						isShuffling: playMode.isShuffling,
+						repeatMode: REPEAT_MODE_MAP[playMode.repeatMode],
+					}),
+				},
+			}),
+		);
 	}
 }
 

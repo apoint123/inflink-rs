@@ -8,9 +8,10 @@ use cef_safe::{
     CefResult,
     CefV8Context,
     CefV8Value,
+    ExternalArrayBuffer,
     renderer_post_task_in_v8_ctx,
 };
-use serde::Serialize;
+use prost::Message;
 use tracing::{
     debug,
     error,
@@ -54,6 +55,7 @@ use crate::{
         PlaybackStatus,
         RepeatMode,
     },
+    proto,
     smtc_window::SmtcWindowHost,
 };
 
@@ -80,8 +82,7 @@ struct SmtcHandlerTokens {
     seek_requested: i64,
 }
 
-#[derive(Serialize, Clone, Debug)]
-#[serde(tag = "type")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum SmtcEvent {
     Play,
     Pause,
@@ -91,6 +92,26 @@ enum SmtcEvent {
     ToggleShuffle,
     ToggleRepeat,
     Seek { position_ms: f64 },
+}
+
+fn encode_smtc_event(event: SmtcEvent) -> Vec<u8> {
+    use proto::smtc_event::Event;
+
+    let proto_event = match event {
+        SmtcEvent::Play => Event::Play(proto::Empty {}),
+        SmtcEvent::Pause => Event::Pause(proto::Empty {}),
+        SmtcEvent::Stop => Event::Stop(proto::Empty {}),
+        SmtcEvent::NextSong => Event::NextSong(proto::Empty {}),
+        SmtcEvent::PreviousSong => Event::PreviousSong(proto::Empty {}),
+        SmtcEvent::ToggleShuffle => Event::ToggleShuffle(proto::Empty {}),
+        SmtcEvent::ToggleRepeat => Event::ToggleRepeat(proto::Empty {}),
+        SmtcEvent::Seek { position_ms } => Event::SeekPositionMs(position_ms),
+    };
+
+    proto::SmtcEvent {
+        event: Some(proto_event),
+    }
+    .encode_to_vec()
 }
 
 #[derive(Debug)]
@@ -166,16 +187,10 @@ pub fn unregister_event_callback() {
 }
 
 #[instrument]
-fn dispatch_event(event: &SmtcEvent) {
+fn dispatch_event(event: SmtcEvent) {
     debug!(?event, "分发 SMTC 事件");
 
-    let event_json = match serde_json::to_string(&event) {
-        Ok(json) => json,
-        Err(e) => {
-            error!("序列化SMTC事件失败: {e}");
-            return;
-        }
-    };
+    let event_bytes = encode_smtc_event(event);
 
     let maybe_v8_ctx = if let Ok(guard) = GLOBAL_CALLBACK.lock() {
         guard.as_ref().map(|cb| cb.v8_context.clone())
@@ -197,14 +212,21 @@ fn dispatch_event(event: &SmtcEvent) {
                     return;
                 }
 
-                match CefV8Value::try_from_str(&event_json) {
-                    Ok(arg) => {
-                        if let Err(e) = cb.v8_function.execute_function(None, vec![arg]) {
+                match ExternalArrayBuffer::from_bytes(event_bytes) {
+                    Ok(transfer) => {
+                        let callback_result = cb
+                            .v8_function
+                            .execute_function(None, vec![transfer.as_v8_value().clone()]);
+                        let outcome = transfer.close();
+                        if !outcome.neutered {
+                            warn!("SMTC 事件 ArrayBuffer 冻结失败, 泄漏缓冲区以避免悬垂指针");
+                        }
+                        if let Err(e) = callback_result {
                             error!("JS 回调函数执行失败: {e:?}");
                         }
                     }
                     Err(e) => {
-                        error!("创建 V8 字符串参数失败: {e:?}");
+                        error!("创建 SMTC 事件 ArrayBuffer 失败: {e:?}");
                     }
                 }
             } else {
@@ -248,7 +270,7 @@ pub fn initialize() -> Result<SmtcContext> {
                     SystemMediaTransportControlsButton::Previous => SmtcEvent::PreviousSong,
                     _ => return Ok(()),
                 };
-                dispatch_event(&event);
+                dispatch_event(event);
             }
             Ok(())
         },
@@ -259,7 +281,7 @@ pub fn initialize() -> Result<SmtcContext> {
         move |_: Ref<SystemMediaTransportControls>,
               _: Ref<ShuffleEnabledChangeRequestedEventArgs>| {
             debug!("SMTC 请求切换随机播放模式");
-            dispatch_event(&SmtcEvent::ToggleShuffle);
+            dispatch_event(SmtcEvent::ToggleShuffle);
             Ok(())
         },
     );
@@ -269,7 +291,7 @@ pub fn initialize() -> Result<SmtcContext> {
         move |_: Ref<SystemMediaTransportControls>,
               _: Ref<AutoRepeatModeChangeRequestedEventArgs>| {
             debug!("SMTC 请求切换重复播放模式");
-            dispatch_event(&SmtcEvent::ToggleRepeat);
+            dispatch_event(SmtcEvent::ToggleRepeat);
             Ok(())
         },
     );
@@ -283,7 +305,7 @@ pub fn initialize() -> Result<SmtcContext> {
                 let position = args.RequestedPlaybackPosition()?;
                 let position_ms = (position.duration as f64) / HNS_PER_MILLISECOND;
                 debug!(position_ms, "SMTC 请求跳转播放位置");
-                dispatch_event(&SmtcEvent::Seek { position_ms });
+                dispatch_event(SmtcEvent::Seek { position_ms });
             }
             Ok(())
         },
@@ -483,4 +505,47 @@ pub fn update_metadata(
 pub fn set_enabled(ctx: &SmtcContext, enabled: bool) -> Result<()> {
     ctx.smtc.SetIsEnabled(enabled)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smtc_events_encode_and_decode_round_trip() {
+        use proto::smtc_event::Event;
+
+        let unit_cases = [
+            (SmtcEvent::Play, Event::Play(proto::Empty {})),
+            (SmtcEvent::Pause, Event::Pause(proto::Empty {})),
+            (SmtcEvent::Stop, Event::Stop(proto::Empty {})),
+            (SmtcEvent::NextSong, Event::NextSong(proto::Empty {})),
+            (
+                SmtcEvent::PreviousSong,
+                Event::PreviousSong(proto::Empty {}),
+            ),
+            (
+                SmtcEvent::ToggleShuffle,
+                Event::ToggleShuffle(proto::Empty {}),
+            ),
+            (
+                SmtcEvent::ToggleRepeat,
+                Event::ToggleRepeat(proto::Empty {}),
+            ),
+        ];
+
+        for (event, expected) in unit_cases {
+            let bytes = encode_smtc_event(event);
+            assert!(!bytes.is_empty(), "encoded bytes for {event:?}");
+            let decoded = proto::SmtcEvent::decode(bytes.as_slice()).unwrap();
+            assert_eq!(decoded.event, Some(expected), "event {event:?}");
+        }
+
+        let seek_bytes = encode_smtc_event(SmtcEvent::Seek {
+            position_ms: 98_765.25,
+        });
+        assert_ne!(seek_bytes.len(), 0);
+        let decoded_seek = proto::SmtcEvent::decode(seek_bytes.as_slice()).unwrap();
+        assert_eq!(decoded_seek.event, Some(Event::SeekPositionMs(98_765.25)));
+    }
 }

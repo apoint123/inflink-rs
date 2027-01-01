@@ -17,24 +17,22 @@ use tracing::{
 };
 
 use crate::{
-    array_buffer::dispatchWithArrayBuffer,
+    array_buffer,
     dispatcher,
     ffi_support::{
         c_char_to_string,
-        return_string,
+        return_error,
+        return_ok,
         safe_call,
+        safe_call_or,
     },
     logger,
     smtc_core,
 };
 
-const DISPATCH_ARGS: [NativeAPIType; 1] = [NativeAPIType::String];
+const STRING_ARGS: [NativeAPIType; 1] = [NativeAPIType::String];
 const CALLBACK_ARGS: [NativeAPIType; 1] = [NativeAPIType::V8Value];
-const DISPATCH_WITH_ARRAY_BUFFER_ARGS: [NativeAPIType; 3] = [
-    NativeAPIType::String,
-    NativeAPIType::Int,
-    NativeAPIType::V8Value,
-];
+const DISPATCH_ARGS: [NativeAPIType; 2] = [NativeAPIType::Int, NativeAPIType::V8Value];
 
 #[repr(i32)]
 #[derive(Debug, PartialEq, Eq)]
@@ -131,24 +129,26 @@ pub unsafe extern "C" fn registerEventCallback(args: *mut *mut c_void) -> *mut c
     })
 }
 
+/// 接收 `(size, fillCallback)` 形式的前端命令，返回空字符串表示成功，非空为错误说明。
 #[instrument(skip(args))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dispatch(args: *mut *mut c_void) -> *mut c_char {
-    safe_call(|| {
+    safe_call_or(c"FFI call panicked".as_ptr().cast_mut(), || {
         if args.is_null() {
             error!("dispatch 收到了空指针");
-            return ptr::null_mut();
+            return return_error("null arguments");
         }
-        let command_ptr = unsafe { *args.add(0) };
-        if command_ptr.is_null() {
-            error!("dispatch 收到了空命令指针");
-            return ptr::null_mut();
+        let (size_ptr, callback_ptr) = unsafe { (*args.add(0), *args.add(1)) };
+
+        let bytes = match unsafe { array_buffer::receive_bytes(size_ptr, callback_ptr) } {
+            Ok(bytes) => bytes,
+            Err(err) => return return_error(&err),
+        };
+
+        match dispatcher::dispatch_bytes(&bytes) {
+            Ok(()) => return_ok(),
+            Err(err) => return_error(&err),
         }
-
-        let command_json = c_char_to_string(command_ptr.cast::<c_char>());
-        // trace!(command = %command_json, "收到前端命令");
-
-        return_string(dispatcher::send_command(&command_json, None))
     })
 }
 
@@ -233,14 +233,10 @@ pub unsafe extern "C" fn BetterNCMPluginMain(api: *mut PluginAPI) -> c_int {
                 let registrations = [
                     reg!(initialize),
                     reg!(registerLogger, Some(&CALLBACK_ARGS)),
-                    reg!(setLogLevel, Some(&DISPATCH_ARGS)),
+                    reg!(setLogLevel, Some(&STRING_ARGS)),
                     reg!(terminate),
                     reg!(registerEventCallback, Some(&CALLBACK_ARGS)),
                     reg!(dispatch, Some(&DISPATCH_ARGS)),
-                    reg!(
-                        dispatchWithArrayBuffer,
-                        Some(&DISPATCH_WITH_ARRAY_BUFFER_ARGS)
-                    ),
                 ];
 
                 for result in registrations {

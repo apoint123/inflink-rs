@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package inflink;
+
+// 空消息，用于表示不携带附加数据的命令或事件变体。
+message Empty {}
+
+// 前端发往原生后端的统一命令封装。
+message AppMessage {
+  oneof command {
+    UpdateMetadata  update_metadata   = 1;
+    UpdatePlayState update_play_state = 2;
+    UpdateTimeline  update_timeline   = 3;
+    UpdatePlayMode  update_play_mode  = 4;
+    Empty           enable_smtc       = 5;
+    Empty           disable_smtc      = 6;
+    Empty           enable_discord    = 7;
+    Empty           disable_discord   = 8;
+    DiscordConfig   discord_config    = 9;
+  }
+}
+
+// 曲目元数据与可选封面字节。
+message UpdateMetadata {
+  string          song_name   = 1;
+  string          author_name = 2;
+  string          album_name  = 3;
+  optional string cover_url   = 4;
+  optional uint64 ncm_id      = 5;
+  optional double duration    = 6;
+  bytes           cover_bytes = 7;
+}
+
+// 播放状态。
+enum PlaybackStatus {
+  PLAYBACK_STATUS_PAUSED  = 0;
+  PLAYBACK_STATUS_PLAYING = 1;
+}
+
+// 播放状态更新负载。
+message UpdatePlayState {
+  PlaybackStatus status = 1;
+}
+
+// 播放进度时间线负载（毫秒）。
+message UpdateTimeline {
+  double current_time = 1;
+  double total_time   = 2;
+}
+
+// 列表循环模式。
+enum RepeatMode {
+  REPEAT_MODE_NONE  = 0;
+  REPEAT_MODE_TRACK = 1;
+  REPEAT_MODE_LIST  = 2;
+  REPEAT_MODE_AI    = 3;
+}
+
+// 播放模式更新负载。
+message UpdatePlayMode {
+  bool       is_shuffling = 1;
+  RepeatMode repeat_mode  = 2;
+}
+
+// Discord 活动主展示字段模式。
+enum DiscordDisplayMode {
+  DISCORD_DISPLAY_MODE_NAME    = 0;
+  DISCORD_DISPLAY_MODE_STATE   = 1;
+  DISCORD_DISPLAY_MODE_DETAILS = 2;
+}
+
+// Discord 状态栏应用名称来源模式。
+message DiscordAppNameMode {
+  oneof mode {
+    Empty  default_name = 1;
+    Empty  song         = 2;
+    Empty  artist       = 3;
+    Empty  album        = 4;
+    string custom       = 5;
+  }
+}
+
+// Discord RPC 配置负载。
+message DiscordConfig {
+  bool                        show_when_paused = 1;
+  optional DiscordDisplayMode display_mode     = 2;
+  DiscordAppNameMode          app_name_mode    = 3;
+}
+
+// 原生后端派发给前端的 SMTC 媒体控制事件。
+message SmtcEvent {
+  oneof event {
+    Empty  play             = 1;
+    Empty  pause            = 2;
+    Empty  stop             = 3;
+    Empty  next_song        = 4;
+    Empty  previous_song    = 5;
+    Empty  toggle_shuffle   = 6;
+    Empty  toggle_repeat    = 7;
+    double seek_position_ms = 8;
+  }
+}
+
+// 后端转发给前端控制台的日志级别。
+enum LogLevel {
+  LOG_LEVEL_ERROR = 0;
+  LOG_LEVEL_WARN  = 1;
+  LOG_LEVEL_INFO  = 2;
+  LOG_LEVEL_DEBUG = 3;
+  LOG_LEVEL_TRACE = 4;
+}
+
+// 后端转发给前端控制台的日志条目。
+message LogEntry {
+  LogLevel level   = 1;
+  string   message = 2;
+  string   target  = 3;
+}

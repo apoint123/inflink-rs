@@ -1,0 +1,10 @@
+version: v2
+clean: true
+inputs:
+  - directory: protocol
+plugins:
+  - local: protoc-gen-es
+    out: packages/frontend/src/generated
+    opt:
+      - target=ts
+      - import_extension=none
