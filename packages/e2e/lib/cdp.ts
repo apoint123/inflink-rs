@@ -19,6 +19,12 @@ export interface ConsoleEntry {
 	timestamp: number;
 }
 
+export interface ExceptionEntry {
+	text: string;
+	description: string;
+	url: string;
+}
+
 interface PendingRequest {
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
@@ -60,7 +66,7 @@ export class CdpClient {
 	private nextId = 1;
 	private readonly pending = new Map<number, PendingRequest>();
 	private readonly consoleLogs: ConsoleEntry[] = [];
-	private readonly exceptions: string[] = [];
+	private readonly exceptions: ExceptionEntry[] = [];
 	private closed = false;
 
 	private constructor(ws: WebSocket) {
@@ -221,6 +227,11 @@ export class CdpClient {
 
 	/** 读取已捕获的未处理异常文本副本。 */
 	public getExceptions(): string[] {
+		return this.exceptions.map((entry) => entry.description);
+	}
+
+	/** 读取包含来源信息的未处理异常明细副本。 */
+	public getExceptionDetails(): ExceptionEntry[] {
 		return [...this.exceptions];
 	}
 
@@ -275,11 +286,19 @@ export class CdpClient {
 
 		if (msg.method === "Runtime.exceptionThrown" && msg.params) {
 			const details = msg.params.exceptionDetails as
-				| { text?: string; exception?: { description?: string } }
+				| {
+						text?: string;
+						url?: string;
+						exception?: { description?: string };
+				  }
 				| undefined;
-			const text =
+			const description =
 				details?.exception?.description ?? details?.text ?? "unknown exception";
-			this.exceptions.push(text);
+			this.exceptions.push({
+				text: details?.text ?? "",
+				description,
+				url: details?.url ?? "",
+			});
 		}
 	}
 }

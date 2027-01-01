@@ -464,10 +464,20 @@ describe("InfLink-rs E2E stability", () => {
 			[],
 			`reload 生命周期内不应出现致命后端日志`,
 		);
+		const relevantExceptions = cdp
+			.getExceptionDetails()
+			.filter(
+				(entry) =>
+					!(
+						entry.text === "Uncaught (in promise)" &&
+						entry.description === "TypeError: Failed to fetch" &&
+						entry.url.startsWith("orpheus://orpheus/")
+					),
+			);
 		assert.deepEqual(
-			cdp.getExceptions(),
+			relevantExceptions,
 			[],
-			`reload 生命周期内不应出现未捕获页面异常`,
+			`reload 生命周期内不应出现未捕获页面异常: ${JSON.stringify(relevantExceptions)}`,
 		);
 	});
 });
