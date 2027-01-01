@@ -875,4 +875,56 @@ mod tests {
         worker.handle_message(RpcMessage::Enable);
         assert!(!worker.is_connect_in_cooldown(now + Duration::from_secs(1)));
     }
+
+    #[test]
+    fn config_and_enable_transitions_mark_dirty_and_preserve_track_metadata() {
+        let mut worker = RpcWorker::default();
+        let meta = SharedMetadata(Arc::new(sample_metadata()));
+
+        worker.handle_message(RpcMessage::Metadata(meta));
+        worker.sent_state = SentState::PlayingCard(Some(12_345));
+
+        // 配置变更必须刷新 cached_app_name 并把状态重新标脏
+        worker.handle_message(RpcMessage::Config(DiscordConfigPayload {
+            show_when_paused: true,
+            display_mode: Some(DiscordDisplayMode::Details),
+            app_name_mode: DiscordAppNameMode::Artist,
+        }));
+        assert_eq!(worker.sent_state, SentState::Dirty);
+        assert_eq!(worker.display_mode, DiscordDisplayMode::Details);
+        assert_eq!(
+            worker
+                .data
+                .as_ref()
+                .and_then(|d| d.cached_app_name.as_deref()),
+            Some("Artist Name")
+        );
+
+        // 播放状态未变时不应重复标脏，变化时必须标脏
+        worker.sent_state = SentState::PausedCard(None);
+        worker.handle_message(RpcMessage::PlayState(PlayStatePayload {
+            status: PlaybackStatus::Paused,
+        }));
+        assert_eq!(worker.sent_state, SentState::PausedCard(None));
+
+        worker.handle_message(RpcMessage::PlayState(PlayStatePayload {
+            status: PlaybackStatus::Playing,
+        }));
+        assert_eq!(worker.sent_state, SentState::Dirty);
+
+        // 禁用后重开保留当前曲目元数据并清除重连冷却
+        worker.arm_reconnect_cooldown(Instant::now());
+        worker.handle_message(RpcMessage::Disable);
+        assert!(!worker.is_enabled);
+        assert!(worker.data.is_some());
+
+        worker.handle_message(RpcMessage::Enable);
+        assert!(worker.is_enabled);
+        assert!(!worker.is_connect_in_cooldown(Instant::now()));
+        assert_eq!(worker.sent_state, SentState::Dirty);
+        assert_eq!(
+            worker.data.as_ref().map(|d| d.metadata.song_name.as_str()),
+            Some("Song Title")
+        );
+    }
 }

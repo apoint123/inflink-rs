@@ -16,6 +16,7 @@
 		"lint": "biome check . --error-on-warnings",
 		"format": "biome format . --write",
 		"typecheck": "tsrs -b && tsrs -p scripts/tsconfig.json && tsrs -p packages/e2e/tsconfig.json",
+		"test:unit": "pnpm --filter frontend test && cargo test -p backend",
 		"test:e2e": "pnpm --filter e2e test",
 		"test:e2e:self": "pnpm --filter e2e test:self",
 		"probe:e2e": "pnpm --filter e2e probe",

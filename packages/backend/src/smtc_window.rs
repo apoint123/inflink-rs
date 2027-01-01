@@ -326,3 +326,57 @@ fn pump_messages() {
 
     debug!("SMTC 会话窗口的消息泵已退出");
 }
+
+#[cfg(test)]
+mod tests {
+    use windows::{
+        Foundation::TimeSpan,
+        Media::{
+            MediaPlaybackAutoRepeatMode,
+            MediaPlaybackStatus,
+            MediaPlaybackType,
+            SystemMediaTransportControlsTimelineProperties,
+        },
+        core::HSTRING,
+    };
+
+    use super::*;
+
+    #[test]
+    fn hidden_smtc_window_spawns_accepts_updates_and_drops_cleanly() {
+        for _ in 0..2 {
+            let (host, smtc) = SmtcWindowHost::spawn().expect("应能创建 SMTC 隐藏窗口与会话");
+            smtc.SetIsEnabled(false).expect("保持会话隐藏应成功");
+
+            let updater = smtc.DisplayUpdater().expect("应能获取 DisplayUpdater");
+            updater.SetType(MediaPlaybackType::Music).unwrap();
+            let props = updater.MusicProperties().unwrap();
+            props.SetTitle(&HSTRING::from("Regression Track")).unwrap();
+            props
+                .SetArtist(&HSTRING::from("Regression Artist"))
+                .unwrap();
+            updater.Update().unwrap();
+
+            let timeline = SystemMediaTransportControlsTimelineProperties::new().unwrap();
+            timeline.SetStartTime(TimeSpan { duration: 0 }).unwrap();
+            timeline
+                .SetEndTime(TimeSpan {
+                    duration: 120_000 * 10_000,
+                })
+                .unwrap();
+            timeline
+                .SetPosition(TimeSpan {
+                    duration: 15_000 * 10_000,
+                })
+                .unwrap();
+            smtc.UpdateTimelineProperties(&timeline).unwrap();
+            smtc.SetPlaybackStatus(MediaPlaybackStatus::Paused).unwrap();
+            smtc.SetShuffleEnabled(true).unwrap();
+            smtc.SetAutoRepeatMode(MediaPlaybackAutoRepeatMode::Track)
+                .unwrap();
+
+            drop(smtc);
+            drop(host);
+        }
+    }
+}

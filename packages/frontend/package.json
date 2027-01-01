@@ -3,6 +3,9 @@
 	"version": "3.4.1",
 	"license": "GPL-3.0-only",
 	"type": "module",
+	"scripts": {
+		"test": "vitest run"
+	},
 	"dependencies": {
 		"@bufbuild/protobuf": "^2.17.0",
 		"jotai": "^3.1.0",
@@ -12,9 +15,12 @@
 		"react-dom": "^19.2.5"
 	},
 	"devDependencies": {
+		"@types/jsdom": "^30.0.0",
 		"@types/react": "^19.3.3",
 		"@types/react-dom": "^19.2.3",
 		"@vitejs/plugin-react": "^6.3.1",
-		"redux": "^5.0.1"
+		"jsdom": "^31.3.0",
+		"redux": "^5.0.1",
+		"vitest": "^5.1.2"
 	}
 }
