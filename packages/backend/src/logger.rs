@@ -27,9 +27,11 @@ use tracing_appender::{
     rolling::RollingFileAppender,
 };
 use tracing_subscriber::{
-    EnvFilter,
     Layer,
-    filter::LevelFilter,
+    filter::{
+        LevelFilter,
+        Targets,
+    },
     layer::SubscriberExt,
     util::SubscriberInitExt,
 };
@@ -250,13 +252,9 @@ fn cleanup_old_logs(log_dir: &PathBuf, max_files: usize) {
 }
 
 pub fn init() -> Result<()> {
-    let directive = "backend=trace"
-        .parse()
-        .context("硬编码的日志指令无效，这不应该发生")?;
-    let default_filter = EnvFilter::builder()
-        .with_default_directive(tracing::level_filters::LevelFilter::WARN.into())
-        .from_env_lossy()
-        .add_directive(directive);
+    let default_filter = Targets::new()
+        .with_default(LevelFilter::WARN)
+        .with_target("backend", LevelFilter::TRACE);
 
     let mut log_path: Option<PathBuf> = None;
 
@@ -286,7 +284,7 @@ pub fn init() -> Result<()> {
             tracing_subscriber::fmt::layer()
                 .with_writer(non_blocking)
                 .with_ansi(false)
-                .with_filter(EnvFilter::new("trace")),
+                .with_filter(LevelFilter::TRACE),
         )
     });
 

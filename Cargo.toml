@@ -4,7 +4,7 @@ members = ["packages/backend", "packages/cef-safe"]
 resolver = "3"
 
 [profile.release]
-opt-level = 3
+opt-level = "z"
 debug = false
 lto = true
 codegen-units = 1
